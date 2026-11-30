@@ -257,7 +257,7 @@
       <button id="chord-place" type="button" class="h-11 rounded-xl text-sm font-semibold bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/50">
         Place Chord — then tap the screen
       </button>
-      <p class="text-xs text-slate-500 -mt-2">Chord strings keep their notes even if you change Root or Scale. Press Escape to cancel placing.</p>
+      <p class="text-xs text-slate-500 -mt-2">The strings overlap, centred where you tap, so one swipe strums them all. Chord strings keep their notes even if you change Root or Scale. Press Escape to cancel placing.</p>
     </div>
   </div>
 
@@ -1631,9 +1631,8 @@
     }
 
     // --- Chord Builder ---
-    // A chord is a stack of horizontal strings, one per note, centred on the
-    // tapped point: lowest (longest) string at the bottom so one vertical
-    // swipe strums them all. Each string's length is the free (unsnapped)
+    // A chord is a set of horizontal strings, one per note, all centred on
+    // the tapped point and overlapping, so one swipe strums them all. Each string's length is the free (unsnapped)
     // length for its note, and its pitch is pinned so Root/Scale changes
     // never retune it.
     const CHORD_TYPES = [
@@ -1650,7 +1649,6 @@
       { key: '6', label: 'Major 6', suffix: '6', intervals: [0, 4, 7, 9] },
       { key: '5', label: 'Power (5)', suffix: '5', intervals: [0, 7, 12] }
     ];
-    const CHORD_STRING_GAP_PX = 40;
     const chordChoice = { root: 0, type: 'maj' };
 
     function chordFor(rootPc, typeKey) {
@@ -1677,12 +1675,12 @@
     }
 
     function chordStringRows(cx, cy, midis) {
-      // Lowest note at the bottom, stack centred vertically on cy
-      const sorted = [...midis].sort((a, b) => b - a); // high → low, top → bottom
-      const top = cy - ((sorted.length - 1) * CHORD_STRING_GAP_PX) / 2;
-      return sorted.map((midi, i) => {
+      // Every string lies on the same horizontal line through the tapped
+      // point, centred on it, so they overlap and one swipe strums them all.
+      // Lowest (longest) first, so the shorter strings draw on top of it.
+      return [...midis].sort((a, b) => a - b).map((midi) => {
         const half = midiToLength(midi) / 2;
-        return { midi, ax: cx - half, bx: cx + half, y: top + i * CHORD_STRING_GAP_PX };
+        return { midi, ax: cx - half, bx: cx + half, y: cy };
       });
     }
 
@@ -1842,8 +1840,20 @@
       }
 
       // 4. Render anchored strings & standing-wave vibrations
+      // Strings sharing a midpoint (e.g. a chord) get one combined note tag
+      const tagGroups = new Map();
       for (const str of state.strings) {
-        drawAnchoredString(str, nowSec);
+        const key = `${Math.round((str.a.x + str.b.x) * 0.25)},${Math.round((str.a.y + str.b.y) * 0.25)}`;
+        if (!tagGroups.has(key)) tagGroups.set(key, []);
+        tagGroups.get(key).push(str);
+      }
+      const tagFor = new Map();
+      for (const group of tagGroups.values()) {
+        const names = [...group].sort((a, b) => a.midi - b.midi).map((g) => g.noteName);
+        group.forEach((g, i) => tagFor.set(g, i === group.length - 1 ? names.join(' ') : ''));
+      }
+      for (const str of state.strings) {
+        drawAnchoredString(str, nowSec, tagFor.get(str));
       }
 
       // 5. Render active string draft while stretching
@@ -1962,7 +1972,7 @@
       ctx.restore();
     }
 
-    function drawAnchoredString(str, nowSec) {
+    function drawAnchoredString(str, nowSec, tag = str.noteName) {
       const dx = str.b.x - str.a.x;
       const dy = str.b.y - str.a.y;
       const len = Math.max(1, Math.hypot(dx, dy));
@@ -2009,7 +2019,7 @@
       ctx.font = '500 11px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(226, 232, 240, 0.62)';
-      ctx.fillText(str.noteName, midX, midY - 10);
+      if (tag) ctx.fillText(tag, midX, midY - 10);
 
       // Anchor nodes A & B with pulse on lock/pluck
       str.anchorPulseA = Math.max(0, str.anchorPulseA - 0.035);
@@ -2182,8 +2192,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.7.0-20261130-1';
-    const APP_VERSION='1.7.0';
+    const APP_RELEASE='1.7.1-20261130-1';
+    const APP_VERSION='1.7.1';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
