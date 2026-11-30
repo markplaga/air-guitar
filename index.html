@@ -173,7 +173,7 @@
         id="btn-hide-ui"
         type="button"
         class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700/90 text-amber-200 border border-amber-400/30"
-        title="Hide all interface elements (restores on touch or the Escape key)"
+        title="Hide all interface elements; an Options button stays in the lower-left corner"
       >
         Hide UI
       </button>
@@ -201,6 +201,18 @@
   </header>
 
   <!-- PWA-UPDATE-SYSTEM v2 -->
+  <!-- Options corner: the only way back to the interface while it is hidden -->
+  <div id="options-zone" class="z-20 p-3" style="position:fixed;left:0;bottom:0;width:7rem;height:5rem;display:flex;align-items:flex-end" hidden>
+    <button
+      id="btn-options"
+      type="button"
+      class="px-3.5 py-2 rounded-xl text-xs font-medium glass-panel text-slate-100 border border-slate-600/50"
+      style="opacity:0;transition:opacity 1s ease"
+    >
+      Options
+    </button>
+  </div>
+
   <!-- String Layouts Panel -->
   <div id="layouts-panel" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/40" hidden>
     <div class="glass-panel rounded-2xl w-full max-w-sm p-4 flex flex-col gap-3 text-xs" role="dialog" aria-modal="true" aria-labelledby="layouts-title">
@@ -331,6 +343,8 @@
     const btnHideUi = document.getElementById('btn-hide-ui');
     const btnLock = document.getElementById('btn-lock');
     const btnLayouts = document.getElementById('btn-layouts');
+    const optionsZone = document.getElementById('options-zone');
+    const btnOptions = document.getElementById('btn-options');
     const layoutsPanel = document.getElementById('layouts-panel');
     const layoutsClose = document.getElementById('layouts-close');
     const layoutsForm = document.getElementById('layouts-save-form');
@@ -1282,7 +1296,39 @@
       if (state.uiHidden && statusBanner) {
         statusBanner.classList.add('hidden');
       }
+      optionsZone.hidden = !state.uiHidden;
+      if (state.uiHidden) revealOptionsButton();
+      else clearTimeout(optionsFadeTimer);
     }
+
+    // While the interface is hidden, a lone Options button sits in the
+    // lower-left corner. It fades out after 5 s; clicking the (now invisible)
+    // corner brings it back, and clicking the button restores the interface.
+    // Touching anywhere else does nothing.
+    const OPTIONS_FADE_MS = 5000;
+    let optionsFadeTimer = null;
+    let optionsVisible = false;
+
+    function revealOptionsButton() {
+      optionsVisible = true;
+      btnOptions.style.opacity = '1';
+      clearTimeout(optionsFadeTimer);
+      optionsFadeTimer = setTimeout(() => {
+        optionsVisible = false;
+        btnOptions.style.opacity = '0';
+      }, OPTIONS_FADE_MS);
+    }
+
+    optionsZone.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!optionsVisible) {
+        revealOptionsButton();
+      } else if (e.target === btnOptions) {
+        setUiHidden(false);
+      } else {
+        revealOptionsButton(); // click in the corner but off the button: keep it up
+      }
+    });
 
     btnHideUi.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1462,25 +1508,12 @@
       if (e.target === layoutsPanel) closeLayoutsPanel();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (!layoutsPanel.hidden) {
-        closeLayoutsPanel();
-      } else if (state.uiHidden) {
-        // Keyboard way back for devices without a touchscreen
-        setUiHidden(false);
-      }
+      if (e.key === 'Escape' && !layoutsPanel.hidden) closeLayoutsPanel();
     });
     layoutsForm.addEventListener('submit', (e) => {
       e.preventDefault();
       saveLayout(layoutsName.value);
     });
-
-    // Restore interface elements when physically touching the screen
-    window.addEventListener('touchstart', () => {
-      if (state.uiHidden) {
-        setUiHidden(false);
-      }
-    }, { passive: true });
 
     // --- Rendering Loop ---
     function render(nowMs) {
@@ -1811,8 +1844,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.3.1-20261130-1';
-    const APP_VERSION='1.3.1';
+    const APP_RELEASE='1.4.0-20261130-1';
+    const APP_VERSION='1.4.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';

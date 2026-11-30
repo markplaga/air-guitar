@@ -1,1 +1,1 @@
-{"release": "1.3.1-20261130-1", "version": "1.3.1", "date": "2026-11-30", "notes": "Escape key brings back the hidden interface."}
+{"release": "1.4.0-20261130-1", "version": "1.4.0", "date": "2026-11-30", "notes": "Hide UI leaves a fading Options button in the lower-left corner as the only way back."}
