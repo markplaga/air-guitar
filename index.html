@@ -19,6 +19,7 @@
   <!-- MediaPipe Hands via CDN for optional webcam hand tracking -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="settings-sync.js"></script>
   <style>
     /* Custom styling for dark studio aesthetic and responsive full-viewport canvas */
     :root {
@@ -288,6 +289,22 @@
       </form>
       <p id="layouts-msg" class="text-slate-400 min-h-[1em]"></p>
       <ul id="layouts-list" class="flex flex-col gap-1.5 max-h-[50vh] overflow-y-auto"></ul>
+      <div class="flex flex-col gap-2 border-t border-slate-700/60 pt-3">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-slate-200 font-medium">Sync across devices</span>
+          <span id="sync-status" class="text-[11px] text-slate-400">Not connected</span>
+        </div>
+        <form id="sync-connect" class="flex gap-2">
+          <input id="sync-token" type="password" placeholder="Settings hub token" autocomplete="current-password" aria-label="Settings hub token"
+            class="flex-1 min-w-0 bg-slate-900/90 text-slate-100 border border-slate-700/80 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-cyan-400" />
+          <button type="submit" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40">Connect</button>
+        </form>
+        <div id="sync-connected" class="flex gap-2" hidden>
+          <button id="sync-now" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-600/50">Sync now</button>
+          <button id="sync-disconnect" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-300 border border-slate-600/50">Disconnect this device</button>
+        </div>
+        <p class="text-slate-500">Saved layouts and the Chord Builder hide setting are kept on this device and, once connected, in your settings hub so your other devices get them too.</p>
+      </div>
     </div>
   </div>
 
@@ -1516,6 +1533,7 @@
     function writeLayouts(layouts) {
       try {
         localStorage.setItem(LAYOUTS_KEY, JSON.stringify(layouts));
+        queueSyncSave();
         return true;
       } catch (err) {
         console.warn('Unable to save layouts:', err);
@@ -1588,6 +1606,9 @@
     function deleteLayout(name) {
       if (!confirm(`Delete the saved layout "${name}"?`)) return;
       if (!writeLayouts(readLayouts().filter((l) => l.name !== name))) return setLayoutsMsg('Could not delete: browser storage is unavailable.', 'error');
+      const deleted = readDeletedLayouts();
+      deleted[name.toLowerCase()] = new Date().toISOString();
+      writeDeletedLayouts(deleted);
       setLayoutsMsg(`Deleted "${name}".`, 'ok');
       renderLayoutsList();
     }
@@ -1663,8 +1684,13 @@
       const saved = localStorage.getItem(CHORD_HIDE_KEY);
       if (saved !== null) chordHideAfter.checked = saved === '1';
     } catch (err) { /* storage unavailable: keep the default (on) */ }
+    const CHORD_HIDE_AT_KEY = 'air-guitar-chord-hide-after-at-v1';
     chordHideAfter.addEventListener('change', () => {
-      try { localStorage.setItem(CHORD_HIDE_KEY, chordHideAfter.checked ? '1' : '0'); } catch (err) {}
+      try {
+        localStorage.setItem(CHORD_HIDE_KEY, chordHideAfter.checked ? '1' : '0');
+        localStorage.setItem(CHORD_HIDE_AT_KEY, new Date().toISOString());
+      } catch (err) {}
+      queueSyncSave();
     });
 
     function chordFor(rootPc, typeKey) {
@@ -2198,6 +2224,136 @@
       c.closePath();
     }
 
+    // --- Settings sync (central settings hub, shared by all apps) ---
+    // What syncs: saved layouts, deleted-layout markers and the Chord
+    // Builder hide toggle. Two devices' copies are merged rather than one
+    // replacing the other: per layout name the newest save or delete wins,
+    // so a layout saved on one device is never lost to a save on another.
+    const SETTINGS_HUB = 'https://markplaga-settings-hub.netlify.app';
+    const LAYOUTS_DELETED_KEY = 'air-guitar-layouts-deleted-v1';
+    const TOMBSTONE_MAX_AGE_MS = 365 * 24 * 3600 * 1000;
+
+    function readDeletedLayouts() {
+      try {
+        const d = JSON.parse(localStorage.getItem(LAYOUTS_DELETED_KEY) || '{}');
+        return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+      } catch (err) { return {}; }
+    }
+    function writeDeletedLayouts(d) {
+      try { localStorage.setItem(LAYOUTS_DELETED_KEY, JSON.stringify(d)); } catch (err) {}
+      queueSyncSave();
+    }
+
+    function mergeSyncData(a, b) {
+      a = a || {}; b = b || {};
+      const cutoff = new Date(Date.now() - TOMBSTONE_MAX_AGE_MS).toISOString();
+      const deleted = {};
+      for (const src of [a.deleted, b.deleted]) {
+        for (const [k, t] of Object.entries(src || {})) {
+          if (typeof t === 'string' && t > cutoff && (!deleted[k] || t > deleted[k])) deleted[k] = t;
+        }
+      }
+      const byName = new Map();
+      for (const l of [...(a.layouts || []), ...(b.layouts || [])]) {
+        if (!l || typeof l.name !== 'string' || !Array.isArray(l.strings)) continue;
+        const k = l.name.toLowerCase();
+        const cur = byName.get(k);
+        if (!cur || (l.savedAt || '') > (cur.savedAt || '')
+            || ((l.savedAt || '') === (cur.savedAt || '') && JSON.stringify(l) > JSON.stringify(cur))) byName.set(k, l);
+      }
+      const layouts = [...byName.entries()]
+        .filter(([k, l]) => !(deleted[k] && deleted[k] >= (l.savedAt || '')))
+        .map(([, l]) => l)
+        .sort((x, y) => ((x.savedAt || '') < (y.savedAt || '') ? -1 : (x.savedAt || '') > (y.savedAt || '') ? 1
+          : x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+      // Drop markers a newer save has superseded.
+      for (const l of layouts) delete deleted[l.name.toLowerCase()];
+      const aAt = a.chordHideAt || '', bAt = b.chordHideAt || '';
+      const chord = bAt > aAt ? b : a;
+      const out = { layouts, deleted };
+      if (typeof chord.chordHideAfter === 'boolean') {
+        out.chordHideAfter = chord.chordHideAfter;
+        out.chordHideAt = chord.chordHideAt || '';
+      }
+      return out;
+    }
+
+    function localSyncData() {
+      const data = { layouts: readLayouts(), deleted: readDeletedLayouts() };
+      try {
+        const saved = localStorage.getItem(CHORD_HIDE_KEY);
+        if (saved !== null) {
+          data.chordHideAfter = saved === '1';
+          data.chordHideAt = localStorage.getItem(CHORD_HIDE_AT_KEY) || '';
+        }
+      } catch (err) {}
+      return mergeSyncData(data, data); // canonical order
+    }
+
+    const settingsSync = window.SettingsSync
+      ? window.SettingsSync.createSettingsSync({ app: 'air-guitar', hub: SETTINGS_HUB, merge: mergeSyncData })
+      : null;
+    let syncSaveTimer = null;
+    function queueSyncSave() {
+      if (!settingsSync) return;
+      clearTimeout(syncSaveTimer);
+      syncSaveTimer = setTimeout(() => {
+        const data = localSyncData();
+        const cur = settingsSync.current();
+        if (!cur || JSON.stringify(mergeSyncData(cur, cur)) !== JSON.stringify(data)) settingsSync.save(data);
+      }, 0);
+    }
+
+    function applySyncData(data) {
+      // Write straight to storage (not via writeLayouts) so this doesn't
+      // push the same data back to the hub.
+      try {
+        localStorage.setItem(LAYOUTS_KEY, JSON.stringify(data.layouts || []));
+        localStorage.setItem(LAYOUTS_DELETED_KEY, JSON.stringify(data.deleted || {}));
+        if (typeof data.chordHideAfter === 'boolean') {
+          localStorage.setItem(CHORD_HIDE_KEY, data.chordHideAfter ? '1' : '0');
+          localStorage.setItem(CHORD_HIDE_AT_KEY, data.chordHideAt || '');
+          chordHideAfter.checked = data.chordHideAfter;
+        }
+      } catch (err) {}
+      if (!layoutsPanel.hidden) renderLayoutsList();
+    }
+
+    if (settingsSync) {
+      const syncStatusEl = document.getElementById('sync-status');
+      const syncConnectForm = document.getElementById('sync-connect');
+      const syncConnected = document.getElementById('sync-connected');
+      const syncTokenInput = document.getElementById('sync-token');
+      settingsSync.onRemote(applySyncData);
+      settingsSync.onStatus(({ state, message }) => {
+        syncStatusEl.textContent = message;
+        syncStatusEl.className = 'text-[11px] ' + (state === 'ok' ? 'text-emerald-300' : state === 'error' ? 'text-rose-300'
+          : state === 'offline' ? 'text-amber-300' : 'text-slate-400');
+        const connected = settingsSync.hasToken();
+        syncConnectForm.hidden = connected;
+        syncConnected.hidden = !connected;
+      });
+      syncConnectForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!syncTokenInput.value.trim()) return;
+        const ok = await settingsSync.setToken(syncTokenInput.value);
+        if (ok) syncTokenInput.value = '';
+        else if (settingsSync.status.state === 'error') {
+          settingsSync.clearToken();
+          syncStatusEl.textContent = 'That token was rejected.';
+        }
+      });
+      document.getElementById('sync-now').addEventListener('click', () => settingsSync.pull());
+      document.getElementById('sync-disconnect').addEventListener('click', () => settingsSync.clearToken());
+      // Record what is on this device now (layouts saved before sync
+      // existed included), then check the hub.
+      queueSyncSave();
+      settingsSync.load();
+    } else {
+      document.getElementById('sync-connect').hidden = true;
+      document.getElementById('sync-status').textContent = 'Unavailable';
+    }
+
     // --- Initialization ---
     window.addEventListener('resize', resizeCanvas);
     window.addEventListener('DOMContentLoaded', () => {
@@ -2211,8 +2367,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.7.4-20261130-1';
-    const APP_VERSION='1.7.4';
+    const APP_RELEASE='1.8.0-20261130-1';
+    const APP_VERSION='1.8.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';

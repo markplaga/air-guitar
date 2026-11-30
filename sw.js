@@ -16,15 +16,17 @@
 //   network-only and never cached — the app needs network for hand
 //   tracking anyway. version.json is never intercepted. Non-GET
 //   requests are never intercepted.
-// - This app keeps no saved state (no localStorage, sessionStorage
-//   or IndexedDB use), so there is nothing to preserve across an
-//   update; the page reports no unsaved work to other tabs.
-const RELEASE = '1.7.4-20261130-1';
-const DISPLAY_VERSION = '1.7.4';
+// - Saved state (string layouts, the Chord Builder hide toggle and
+//   settings-hub sync data) is written to localStorage the moment it
+//   changes, so there is nothing to preserve across an update; the
+//   page reports no unsaved work to other tabs. Requests to the
+//   settings hub are cross-origin and never intercepted.
+const RELEASE = '1.8.0-20261130-1';
+const DISPLAY_VERSION = '1.8.0';
 const NAMESPACE = 'pwa::markplaga/air-guitar::';
 const CACHE = NAMESPACE + RELEASE;
 const SHELL = [
-  './', 'index.html', 'manifest.webmanifest',
+  './', 'index.html', 'manifest.webmanifest', 'settings-sync.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
@@ -33,6 +35,7 @@ const SHELL = [
 // plus one of these; at the site root the base path is empty.
 const SHELL_PATHS = new Set([
   '/air-guitar/', '/air-guitar/index.html', '/air-guitar/manifest.webmanifest',
+  '/air-guitar/settings-sync.js', '/settings-sync.js',
   '/air-guitar/icons/icon.svg', '/air-guitar/icons/icon-192.png',
   '/air-guitar/icons/icon-512.png', '/air-guitar/icons/icon-maskable-512.png',
   '/air-guitar/icons/apple-touch-icon.png',
