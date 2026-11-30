@@ -196,7 +196,7 @@
               id="btn-lock"
               type="button"
               class="h-10 px-3.5 rounded-xl text-sm font-medium border flex items-center gap-2 whitespace-nowrap bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 border-violet-400/30"
-              title="Lock strings: no strings can be added and the interface hides; use the Options button in the lower-left corner to bring it back"
+              title="Lock strings: no strings can be added (except chords from Chord Builder) and the interface hides; use the Options button in the lower-left corner to bring it back"
             >
               Lock Strings
             </button>
@@ -1476,8 +1476,6 @@
       btnClear.disabled = state.stringsLocked;
       btnClear.classList.toggle('opacity-40', state.stringsLocked);
       btnDeleteMode.disabled = state.stringsLocked;
-      btnChords.disabled = state.stringsLocked;
-      btnChords.classList.toggle('opacity-40', state.stringsLocked);
       btnDeleteMode.classList.toggle('opacity-40', state.stringsLocked);
       if (state.stringsLocked) {
         setPinchHud('LOCKED', false);
@@ -1687,8 +1685,11 @@
     function placeChordAt(x, y) {
       const chord = state.chordPlacement;
       state.chordPlacement = null;
-      if (!chord || state.stringsLocked) return;
-      const nowMs = performance.now();
+      if (!chord) return;
+      // Chords may be placed while strings are locked: unlock just for this
+      // placement, then lock again so nothing else can add strings.
+      const relock = state.stringsLocked;
+      state.stringsLocked = false;
       const created = [];
       for (const row of chordStringRows(x, y, chord.midis)) {
         const str = createString(row.ax, row.y, row.bx, row.y);
@@ -1698,6 +1699,7 @@
         str.anchorPulseB = 1;
         created.push(str);
       }
+      state.stringsLocked = relock;
       // Strum it once, low to high, so the chord is heard as it lands
       created.forEach((str, i) => {
         setTimeout(() => triggerPluck(str, 0.5, 520, performance.now()), i * 45);
@@ -1742,10 +1744,6 @@
     }
 
     function openChordsPanel() {
-      if (state.stringsLocked) {
-        showStatus('Strings are locked — unlock to build chords.', 'amber', 2000);
-        return;
-      }
       renderChordPicker();
       chordsPanel.hidden = false;
     }
@@ -1763,7 +1761,6 @@
       if (e.target === chordsPanel) closeChordsPanel();
     });
     chordPlaceBtn.addEventListener('click', () => {
-      if (state.stringsLocked) return;
       if (state.deleteMode) setDeleteMode(false);
       state.draft = null;
       state.chordPlacement = chordFor(chordChoice.root, chordChoice.type);
@@ -2191,8 +2188,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.7.2-20261130-1';
-    const APP_VERSION='1.7.2';
+    const APP_RELEASE='1.7.3-20261130-1';
+    const APP_VERSION='1.7.3';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
