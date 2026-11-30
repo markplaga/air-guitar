@@ -21,8 +21,8 @@
 //   changes, so there is nothing to preserve across an update; the
 //   page reports no unsaved work to other tabs. Requests to the
 //   settings hub are cross-origin and never intercepted.
-const RELEASE = '1.8.0-20261130-1';
-const DISPLAY_VERSION = '1.8.0';
+const RELEASE = '1.8.1-20261130-1';
+const DISPLAY_VERSION = '1.8.1';
 const NAMESPACE = 'pwa::markplaga/air-guitar::';
 const CACHE = NAMESPACE + RELEASE;
 const SHELL = [

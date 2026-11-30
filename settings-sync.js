@@ -41,6 +41,18 @@
       : x);
   const same = (a, b) => stable(a) === stable(b);
 
+  // Connect link: opening an app as .../#settings-token=<token> stores the
+  // token for this site and removes it from the address bar. The part after
+  // "#" is never sent to the web server.
+  try {
+    const m = /(?:^#|&)settings-token=([^&]+)/.exec(location.hash);
+    if (m) {
+      ls.set(TOKEN_KEY, decodeURIComponent(m[1]).trim());
+      const rest = location.hash.replace(/(^#|&)settings-token=[^&]+/, "$1").replace(/^#&/, "#").replace(/^#$/, "");
+      history.replaceState(null, "", location.pathname + location.search + rest);
+    }
+  } catch { /* not in a browser page */ }
+
   function createSettingsSync({ app, hub, defaults = {}, merge = null }) {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(app)) throw new Error(`settings-sync: invalid app name "${app}"`);
     const base = hub.replace(/\/+$/, "") + "/api/settings/" + app;
@@ -76,8 +88,10 @@
     }
 
     function failed(res) {
-      if (res.status === 401) setStatus("error", "Token rejected. Re-enter it.");
-      else setStatus("error", res.payload?.error || `Hub error ${res.status}`);
+      if (res.status === 401) setStatus("unauthorized", "The hub rejected this token.");
+      else if (res.status === 403 && res.payload?.error === "origin not allowed") {
+        setStatus("error", `The hub doesn't accept this site (${location.origin}). Add it to ALLOWED_ORIGINS.`);
+      } else setStatus("error", `Hub error ${res.status}: ${res.payload?.error || "unknown"}`);
     }
 
     /**

@@ -2337,7 +2337,7 @@
       settingsSync.onRemote(applySyncData);
       settingsSync.onStatus(({ state, message }) => {
         syncStatusEl.textContent = message;
-        syncStatusEl.className = 'text-[11px] ' + (state === 'ok' ? 'text-emerald-300' : state === 'error' ? 'text-rose-300'
+        syncStatusEl.className = 'text-[11px] ' + (state === 'ok' ? 'text-emerald-300' : (state === 'error' || state === 'unauthorized') ? 'text-rose-300'
           : state === 'offline' ? 'text-amber-300' : 'text-slate-400');
         const connected = settingsSync.hasToken();
         syncConnectForm.hidden = connected;
@@ -2348,9 +2348,10 @@
         if (!syncTokenInput.value.trim()) return;
         const ok = await settingsSync.setToken(syncTokenInput.value);
         if (ok) syncTokenInput.value = '';
-        else if (settingsSync.status.state === 'error') {
+        else if (settingsSync.status.state === 'unauthorized') {
           settingsSync.clearToken();
-          syncStatusEl.textContent = 'That token was rejected.';
+          syncStatusEl.textContent = 'That token was rejected. Check it was copied exactly.';
+          syncStatusEl.className = 'text-[11px] text-rose-300';
         }
       });
       document.getElementById('sync-now').addEventListener('click', () => settingsSync.pull());
@@ -2377,8 +2378,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.8.0-20261130-1';
-    const APP_VERSION='1.8.0';
+    const APP_RELEASE='1.8.1-20261130-1';
+    const APP_VERSION='1.8.1';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
