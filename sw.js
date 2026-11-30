@@ -19,8 +19,8 @@
 // - This app keeps no saved state (no localStorage, sessionStorage
 //   or IndexedDB use), so there is nothing to preserve across an
 //   update; the page reports no unsaved work to other tabs.
-const RELEASE = '1.6.0-20261130-1';
-const DISPLAY_VERSION = '1.6.0';
+const RELEASE = '1.7.0-20261130-1';
+const DISPLAY_VERSION = '1.7.0';
 const NAMESPACE = 'pwa::markplaga/air-guitar::';
 const CACHE = NAMESPACE + RELEASE;
 const SHELL = [

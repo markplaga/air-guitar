@@ -154,6 +154,14 @@
               Spawn Samples
             </button>
             <button
+              id="btn-chords"
+              type="button"
+              class="h-10 px-3.5 rounded-xl text-sm font-medium border flex items-center gap-2 whitespace-nowrap bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border-sky-400/30"
+              title="Pick a chord, then tap the screen to place its strings"
+            >
+              Chord Builder
+            </button>
+            <button
               id="btn-layouts"
               type="button"
               class="h-10 px-3.5 rounded-xl text-sm font-medium border flex items-center gap-2 whitespace-nowrap bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
@@ -225,6 +233,32 @@
     >
       Options
     </button>
+  </div>
+
+  <!-- Chord Builder Panel -->
+  <div id="chords-panel" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/40" hidden>
+    <div class="glass-panel rounded-2xl w-full max-w-md p-4 sm:p-5 flex flex-col gap-4 text-sm max-h-[calc(100vh-2rem)] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="chords-title">
+      <div class="flex items-center justify-between">
+        <h2 id="chords-title" class="text-base font-semibold text-white">Chord Builder</h2>
+        <button id="chords-close" type="button" class="h-9 w-9 rounded-lg bg-slate-800/90 hover:bg-slate-700/90 text-slate-300 border border-slate-600/50" aria-label="Close">✕</button>
+      </div>
+      <section class="flex flex-col gap-1.5">
+        <h3 class="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Root</h3>
+        <div id="chord-roots" class="grid grid-cols-6 gap-1.5"></div>
+      </section>
+      <section class="flex flex-col gap-1.5">
+        <h3 class="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Chord</h3>
+        <div id="chord-types" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5"></div>
+      </section>
+      <div class="rounded-xl bg-slate-900/70 border border-slate-700/60 px-3 py-2.5">
+        <div id="chord-name" class="text-white font-semibold">—</div>
+        <div id="chord-notes" class="text-xs text-slate-400 font-mono-tech mt-0.5">—</div>
+      </div>
+      <button id="chord-place" type="button" class="h-11 rounded-xl text-sm font-semibold bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/50">
+        Place Chord — then tap the screen
+      </button>
+      <p class="text-xs text-slate-500 -mt-2">Chord strings keep their notes even if you change Root or Scale. Press Escape to cancel placing.</p>
+    </div>
   </div>
 
   <!-- String Layouts Panel -->
@@ -358,6 +392,14 @@
     const btnLock = document.getElementById('btn-lock');
     const btnDeleteMode = document.getElementById('btn-delete-mode');
     const btnLayouts = document.getElementById('btn-layouts');
+    const btnChords = document.getElementById('btn-chords');
+    const chordsPanel = document.getElementById('chords-panel');
+    const chordsClose = document.getElementById('chords-close');
+    const chordRootsEl = document.getElementById('chord-roots');
+    const chordTypesEl = document.getElementById('chord-types');
+    const chordNameEl = document.getElementById('chord-name');
+    const chordNotesEl = document.getElementById('chord-notes');
+    const chordPlaceBtn = document.getElementById('chord-place');
     const optionsZone = document.getElementById('options-zone');
     const btnOptions = document.getElementById('btn-options');
     const layoutsPanel = document.getElementById('layouts-panel');
@@ -424,6 +466,7 @@
       uiHidden: false,
       stringsLocked: false,
       deleteMode: false,
+      chordPlacement: null, // { name, midis } while waiting for the tap that places a chord
       deleteSwipe: null // { ax, ay, bx, by } while swiping in delete mode
     };
 
@@ -521,6 +564,7 @@
 
     function refreshAllStringPitches() {
       for (const s of state.strings) {
+        if (Number.isFinite(s.fixedMidi)) continue; // chord strings keep their exact note
         const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
         const mapped = lengthToMidi(len);
         s.midi = mapped.midi;
@@ -936,6 +980,13 @@
       state.pointer.vx = 0;
       state.pointer.vy = 0;
 
+      // Chord placement: this tap is where the chord goes
+      if (state.chordPlacement) {
+        state.pointer.isDown = false;
+        placeChordAt(pos.x, pos.y);
+        return;
+      }
+
       // Delete mode: a press starts a swipe, it never plucks or starts a string
       if (state.deleteMode) {
         state.deleteSwipe = { ax: pos.x, ay: pos.y, bx: pos.x, by: pos.y };
@@ -1328,7 +1379,10 @@
       state.uiHidden = Boolean(hidden);
       if (studioHeader) studioHeader.classList.toggle('hidden', state.uiHidden);
       if (studioFooter) studioFooter.classList.toggle('hidden', state.uiHidden);
-      if (state.uiHidden) closeLayoutsPanel();
+      if (state.uiHidden) {
+        closeLayoutsPanel();
+        closeChordsPanel();
+      }
       if (state.uiHidden && statusBanner) {
         statusBanner.classList.add('hidden');
       }
@@ -1409,6 +1463,7 @@
       state.stringsLocked = Boolean(locked);
       if (state.stringsLocked) {
         setDeleteMode(false);
+        state.chordPlacement = null;
         state.draft = null;
         state.camera.twoHandPinching = false;
         state.camera.pinchA = null;
@@ -1421,6 +1476,8 @@
       btnClear.disabled = state.stringsLocked;
       btnClear.classList.toggle('opacity-40', state.stringsLocked);
       btnDeleteMode.disabled = state.stringsLocked;
+      btnChords.disabled = state.stringsLocked;
+      btnChords.classList.toggle('opacity-40', state.stringsLocked);
       btnDeleteMode.classList.toggle('opacity-40', state.stringsLocked);
       if (state.stringsLocked) {
         setPinchHud('LOCKED', false);
@@ -1479,7 +1536,11 @@
         savedAt: new Date().toISOString(),
         root: state.rootPitchClass,
         scale: state.scaleKey,
-        strings: state.strings.map((str) => [str.a.x / w, str.a.y / h, str.b.x / w, str.b.y / h].map((v) => Math.round(v * 10000) / 10000))
+        strings: state.strings.map((str) => {
+          const seg = [str.a.x / w, str.a.y / h, str.b.x / w, str.b.y / h].map((v) => Math.round(v * 10000) / 10000);
+          if (Number.isFinite(str.fixedMidi)) seg.push(str.fixedMidi);
+          return seg;
+        })
       };
       if (existing >= 0) layouts[existing] = layout;
       else layouts.push(layout);
@@ -1505,8 +1566,9 @@
       state.particles = [];
       state.draft = null;
       for (const seg of layout.strings) {
-        if (!Array.isArray(seg) || seg.length !== 4 || !seg.every(Number.isFinite)) continue;
+        if (!Array.isArray(seg) || (seg.length !== 4 && seg.length !== 5) || !seg.every(Number.isFinite)) continue;
         const created = createString(seg[0] * state.width, seg[1] * state.height, seg[2] * state.width, seg[3] * state.height);
+        if (created && seg.length === 5) setFixedPitch(created, seg[4]);
         if (created) {
           created.anchorPulseA = 1;
           created.anchorPulseB = 1;
@@ -1568,6 +1630,176 @@
       layoutsPanel.hidden = false;
     }
 
+    // --- Chord Builder ---
+    // A chord is a stack of horizontal strings, one per note, centred on the
+    // tapped point: lowest (longest) string at the bottom so one vertical
+    // swipe strums them all. Each string's length is the free (unsnapped)
+    // length for its note, and its pitch is pinned so Root/Scale changes
+    // never retune it.
+    const CHORD_TYPES = [
+      { key: 'maj', label: 'Major', suffix: '', intervals: [0, 4, 7, 12] },
+      { key: 'min', label: 'Minor', suffix: 'm', intervals: [0, 3, 7, 12] },
+      { key: '7', label: 'Dominant 7', suffix: '7', intervals: [0, 4, 7, 10] },
+      { key: 'maj7', label: 'Major 7', suffix: 'maj7', intervals: [0, 4, 7, 11] },
+      { key: 'm7', label: 'Minor 7', suffix: 'm7', intervals: [0, 3, 7, 10] },
+      { key: 'sus2', label: 'Sus 2', suffix: 'sus2', intervals: [0, 2, 7, 12] },
+      { key: 'sus4', label: 'Sus 4', suffix: 'sus4', intervals: [0, 5, 7, 12] },
+      { key: 'dim', label: 'Diminished', suffix: 'dim', intervals: [0, 3, 6, 12] },
+      { key: 'aug', label: 'Augmented', suffix: 'aug', intervals: [0, 4, 8, 12] },
+      { key: 'add9', label: 'Add 9', suffix: 'add9', intervals: [0, 4, 7, 14] },
+      { key: '6', label: 'Major 6', suffix: '6', intervals: [0, 4, 7, 9] },
+      { key: '5', label: 'Power (5)', suffix: '5', intervals: [0, 7, 12] }
+    ];
+    const CHORD_STRING_GAP_PX = 40;
+    const chordChoice = { root: 0, type: 'maj' };
+
+    function chordFor(rootPc, typeKey) {
+      const type = CHORD_TYPES.find((t) => t.key === typeKey) || CHORD_TYPES[0];
+      const base = MIN_MIDI + rootPc; // root in octave 3, all notes stay within C3–C5
+      // Notes above C5 fold down an octave so every chord tone is kept
+      const midis = [...new Set(type.intervals.map((i) => base + i).map((m) => (m > MAX_MIDI ? m - 12 : m)))];
+      return { name: `${NOTE_NAMES[rootPc]}${type.suffix}`, label: `${NOTE_NAMES[rootPc]} ${type.label}`, midis };
+    }
+
+    // Inverse of lengthToMidi's unsnapped mapping
+    function midiToLength(midi) {
+      const maxSpan = Math.max(240, Math.min(state.width * 0.72, 920));
+      const u = (MAX_MIDI - Math.max(MIN_MIDI, Math.min(MAX_MIDI, midi))) / (MAX_MIDI - MIN_MIDI);
+      return MIN_STRING_LEN_PX + 1 + u * (maxSpan - MIN_STRING_LEN_PX - 1);
+    }
+
+    function setFixedPitch(str, midi) {
+      str.fixedMidi = midi;
+      str.midi = midi;
+      str.freq = midiToFreq(midi);
+      str.noteName = midiToNoteName(midi);
+      str.hue = 185 + ((midi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI)) * 155;
+    }
+
+    function chordStringRows(cx, cy, midis) {
+      // Lowest note at the bottom, stack centred vertically on cy
+      const sorted = [...midis].sort((a, b) => b - a); // high → low, top → bottom
+      const top = cy - ((sorted.length - 1) * CHORD_STRING_GAP_PX) / 2;
+      return sorted.map((midi, i) => {
+        const half = midiToLength(midi) / 2;
+        return { midi, ax: cx - half, bx: cx + half, y: top + i * CHORD_STRING_GAP_PX };
+      });
+    }
+
+    function placeChordAt(x, y) {
+      const chord = state.chordPlacement;
+      state.chordPlacement = null;
+      if (!chord || state.stringsLocked) return;
+      const nowMs = performance.now();
+      const created = [];
+      for (const row of chordStringRows(x, y, chord.midis)) {
+        const str = createString(row.ax, row.y, row.bx, row.y);
+        if (!str) continue;
+        setFixedPitch(str, row.midi);
+        str.anchorPulseA = 1;
+        str.anchorPulseB = 1;
+        created.push(str);
+      }
+      // Strum it once, low to high, so the chord is heard as it lands
+      created.slice().reverse().forEach((str, i) => {
+        setTimeout(() => triggerPluck(str, 0.5, 520, performance.now()), i * 45);
+      });
+      setUiHidden(false);
+      setPinchHud(state.camera.enabled ? 'HAND TRACKED' : 'IDLE', state.camera.enabled);
+      showStatus(`Placed ${chord.label} — swipe across it to strum.`, 'ok', 2200);
+    }
+
+    function cancelChordPlacement() {
+      if (!state.chordPlacement) return;
+      state.chordPlacement = null;
+      setUiHidden(false);
+      showStatus('Chord placement cancelled.', 'amber', 1600);
+    }
+
+    function chordPickerButton(label, selected) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(selected));
+      b.className = 'h-10 rounded-xl text-sm font-medium border ' + (selected
+        ? 'bg-sky-500/30 text-sky-100 border-sky-300/70'
+        : 'bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border-slate-600/50');
+      return b;
+    }
+
+    function renderChordPicker() {
+      chordRootsEl.replaceChildren(...NOTE_NAMES.map((n, pc) => {
+        const b = chordPickerButton(n, pc === chordChoice.root);
+        b.classList.add('font-mono-tech');
+        b.addEventListener('click', () => { chordChoice.root = pc; renderChordPicker(); });
+        return b;
+      }));
+      chordTypesEl.replaceChildren(...CHORD_TYPES.map((t) => {
+        const b = chordPickerButton(t.label, t.key === chordChoice.type);
+        b.addEventListener('click', () => { chordChoice.type = t.key; renderChordPicker(); });
+        return b;
+      }));
+      const chord = chordFor(chordChoice.root, chordChoice.type);
+      chordNameEl.textContent = chord.name === NOTE_NAMES[chordChoice.root] ? chord.label : `${chord.label} (${chord.name})`;
+      chordNotesEl.textContent = chord.midis.map(midiToNoteName).join('  ');
+    }
+
+    function openChordsPanel() {
+      if (state.stringsLocked) {
+        showStatus('Strings are locked — unlock to build chords.', 'amber', 2000);
+        return;
+      }
+      renderChordPicker();
+      chordsPanel.hidden = false;
+    }
+
+    function closeChordsPanel() {
+      if (chordsPanel) chordsPanel.hidden = true;
+    }
+
+    btnChords.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openChordsPanel();
+    });
+    chordsClose.addEventListener('click', closeChordsPanel);
+    chordsPanel.addEventListener('click', (e) => {
+      if (e.target === chordsPanel) closeChordsPanel();
+    });
+    chordPlaceBtn.addEventListener('click', () => {
+      if (state.stringsLocked) return;
+      if (state.deleteMode) setDeleteMode(false);
+      state.draft = null;
+      state.chordPlacement = chordFor(chordChoice.root, chordChoice.type);
+      closeChordsPanel();
+      setUiHidden(true);
+      setPinchHud('PLACE CHORD', true);
+    });
+
+    function drawChordPlacementGuide(nowSec) {
+      const chord = state.chordPlacement;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(186, 230, 253, ${0.6 + 0.3 * Math.sin(nowSec * 3)})`;
+      ctx.font = '600 16px Inter, sans-serif';
+      ctx.fillText(`Tap where to place ${chord.label}`, state.width * 0.5, 48);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.7)';
+      ctx.font = '12px Inter, sans-serif';
+      ctx.fillText('Escape to cancel', state.width * 0.5, 68);
+      // Ghost preview under a hovering cursor
+      if (state.pointer.x !== null && state.pointer.y !== null && state.pointer.active) {
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        for (const row of chordStringRows(state.pointer.x, state.pointer.y, chord.midis)) {
+          ctx.beginPath();
+          ctx.moveTo(row.ax, row.y);
+          ctx.lineTo(row.bx, row.y);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     function closeLayoutsPanel() {
       if (layoutsPanel) layoutsPanel.hidden = true;
     }
@@ -1581,7 +1813,10 @@
       if (e.target === layoutsPanel) closeLayoutsPanel();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !layoutsPanel.hidden) closeLayoutsPanel();
+      if (e.key !== 'Escape') return;
+      if (state.chordPlacement) cancelChordPlacement();
+      else if (!chordsPanel.hidden) closeChordsPanel();
+      else if (!layoutsPanel.hidden) closeLayoutsPanel();
     });
     layoutsForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1644,6 +1879,11 @@
       // 6. Render & update overtone shimmer particles
       updateAndDrawParticles(nowSec);
 
+      // 6b. Chord placement prompt and ghost preview
+      if (state.chordPlacement) {
+        drawChordPlacementGuide(nowSec);
+      }
+
       // 7. Render subtle index-finger / cursor pluck indicator when not dragging
       if (!state.pointer.isDown && state.pointer.x !== null && state.pointer.y !== null) {
         drawPointerPluckCursor(state.pointer.x, state.pointer.y, nowSec);
@@ -1701,7 +1941,7 @@
     }
 
     function drawEmptyHint(nowSec) {
-      if (state.stringsLocked) return;
+      if (state.stringsLocked || state.chordPlacement) return;
       const pulse = 0.65 + 0.35 * Math.sin(nowSec * 2.2);
       ctx.save();
       ctx.textAlign = 'center';
@@ -1942,8 +2182,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.6.0-20261130-1';
-    const APP_VERSION='1.6.0';
+    const APP_RELEASE='1.7.0-20261130-1';
+    const APP_VERSION='1.7.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
