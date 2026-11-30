@@ -1699,12 +1699,11 @@
         created.push(str);
       }
       // Strum it once, low to high, so the chord is heard as it lands
-      created.slice().reverse().forEach((str, i) => {
+      created.forEach((str, i) => {
         setTimeout(() => triggerPluck(str, 0.5, 520, performance.now()), i * 45);
       });
-      setUiHidden(false);
+      // The interface stays hidden for playing; the Options button brings it back
       setPinchHud(state.camera.enabled ? 'HAND TRACKED' : 'IDLE', state.camera.enabled);
-      showStatus(`Placed ${chord.label} — swipe across it to strum.`, 'ok', 2200);
     }
 
     function cancelChordPlacement() {
@@ -2192,8 +2191,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.7.1-20261130-1';
-    const APP_VERSION='1.7.1';
+    const APP_RELEASE='1.7.2-20261130-1';
+    const APP_VERSION='1.7.2';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
