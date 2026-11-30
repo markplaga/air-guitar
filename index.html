@@ -173,7 +173,7 @@
         id="btn-hide-ui"
         type="button"
         class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700/90 text-amber-200 border border-amber-400/30"
-        title="Hide all interface elements (restores on physical touch)"
+        title="Hide all interface elements (restores on touch or the Escape key)"
       >
         Hide UI
       </button>
@@ -1462,7 +1462,13 @@
       if (e.target === layoutsPanel) closeLayoutsPanel();
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !layoutsPanel.hidden) closeLayoutsPanel();
+      if (e.key !== 'Escape') return;
+      if (!layoutsPanel.hidden) {
+        closeLayoutsPanel();
+      } else if (state.uiHidden) {
+        // Keyboard way back for devices without a touchscreen
+        setUiHidden(false);
+      }
     });
     layoutsForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1805,8 +1811,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.3.0-20261130-1';
-    const APP_VERSION='1.3.0';
+    const APP_RELEASE='1.3.1-20261130-1';
+    const APP_VERSION='1.3.1';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
