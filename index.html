@@ -177,6 +177,16 @@
       >
         Hide UI
       </button>
+
+      <!-- Lock Strings Toggle -->
+      <button
+        id="btn-lock"
+        type="button"
+        class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700/90 text-violet-200 border border-violet-400/30"
+        title="Lock strings: no new strings can be added and the interface hides until you physically touch the screen"
+      >
+        Lock Strings
+      </button>
     </div>
   </header>
 
@@ -286,6 +296,7 @@
     const btnClear = document.getElementById('btn-clear');
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnHideUi = document.getElementById('btn-hide-ui');
+    const btnLock = document.getElementById('btn-lock');
     const studioHeader = document.querySelector('header');
     const studioFooter = document.querySelector('footer');
 
@@ -341,7 +352,8 @@
       // HUD readout decay
       lastPluckHudTime: 0,
       // UI visibility state
-      uiHidden: false
+      uiHidden: false,
+      stringsLocked: false
     };
 
     let statusTimeout = null;
@@ -622,6 +634,7 @@
 
     // --- String Creation, Plucking & Physics ---
     function createString(ax, ay, bx, by) {
+      if (state.stringsLocked) return null;
       const len = Math.hypot(bx - ax, by - ay);
       if (len < MIN_STRING_LEN_PX) return null;
 
@@ -769,6 +782,10 @@
 
     // --- Draft String Helpers (while stretching) ---
     function updateDraft(ax, ay, bx, by) {
+      if (state.stringsLocked) {
+        state.draft = null;
+        return;
+      }
       const len = Math.hypot(bx - ax, by - ay);
       const mapped = lengthToMidi(len);
       const roundedMidi = Math.round(mapped.midi);
@@ -844,6 +861,12 @@
       state.pointer.y = pos.y;
       state.pointer.vx = 0;
       state.pointer.vy = 0;
+
+      // Strings locked: a press only strums, it never starts a new string
+      if (state.stringsLocked) {
+        setPinchHud('LOCKED', false);
+        return;
+      }
 
       // Start stretching a new string from pointer-down anchor
       updateDraft(pos.x, pos.y, pos.x, pos.y);
@@ -1104,7 +1127,7 @@
 
       // Two-hand pinch-to-create & pull-to-stretch
       const pinchingHands = parsedHands.filter((h) => h.isPinching);
-      if (pinchingHands.length >= 2) {
+      if (pinchingHands.length >= 2 && !state.stringsLocked) {
         const h1 = pinchingHands[0];
         const h2 = pinchingHands[1];
         state.camera.pinchA = { x: h1.pinchX, y: h1.pinchY };
@@ -1154,6 +1177,10 @@
     });
 
     btnSamples.addEventListener('click', () => {
+      if (state.stringsLocked) {
+        showStatus('Strings are locked — unlock to add strings.', 'amber', 2000);
+        return;
+      }
       audioEngine.ensureContext();
       spawnSampleStrings();
     });
@@ -1219,6 +1246,34 @@
     btnHideUi.addEventListener('click', (e) => {
       e.stopPropagation();
       setUiHidden(!state.uiHidden);
+    });
+
+    function setStringsLocked(locked) {
+      state.stringsLocked = Boolean(locked);
+      if (state.stringsLocked) {
+        state.draft = null;
+        state.camera.twoHandPinching = false;
+        state.camera.pinchA = null;
+        state.camera.pinchB = null;
+      }
+      btnLock.textContent = state.stringsLocked ? 'Unlock Strings' : 'Lock Strings';
+      btnLock.setAttribute('aria-pressed', String(state.stringsLocked));
+      btnSamples.disabled = state.stringsLocked;
+      btnSamples.classList.toggle('opacity-40', state.stringsLocked);
+      btnClear.disabled = state.stringsLocked;
+      btnClear.classList.toggle('opacity-40', state.stringsLocked);
+      if (state.stringsLocked) {
+        setPinchHud('LOCKED', false);
+        setUiHidden(true);
+      } else {
+        setPinchHud('IDLE', false);
+        showStatus('Strings unlocked — you can add strings again.', 'ok', 2000);
+      }
+    }
+
+    btnLock.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setStringsLocked(!state.stringsLocked);
     });
 
     // Restore interface elements when physically touching the screen
@@ -1316,6 +1371,7 @@
     }
 
     function drawEmptyHint(nowSec) {
+      if (state.stringsLocked) return;
       const pulse = 0.65 + 0.35 * Math.sin(nowSec * 2.2);
       ctx.save();
       ctx.textAlign = 'center';
@@ -1557,8 +1613,8 @@
     // no settings or work to preserve, and other tabs never report
     // unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.1.0-20261127-1';
-    const APP_VERSION='1.1.0';
+    const APP_RELEASE='1.2.0-20261130-1';
+    const APP_VERSION='1.2.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
