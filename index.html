@@ -178,6 +178,16 @@
         Hide UI
       </button>
 
+      <!-- Layouts (save / load / delete) -->
+      <button
+        id="btn-layouts"
+        type="button"
+        class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700/90 text-emerald-200 border border-emerald-400/30"
+        title="Save, load and delete string layouts"
+      >
+        Layouts
+      </button>
+
       <!-- Lock Strings Toggle -->
       <button
         id="btn-lock"
@@ -191,6 +201,29 @@
   </header>
 
   <!-- PWA-UPDATE-SYSTEM v2 -->
+  <!-- String Layouts Panel -->
+  <div id="layouts-panel" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/40" hidden>
+    <div class="glass-panel rounded-2xl w-full max-w-sm p-4 flex flex-col gap-3 text-xs" role="dialog" aria-modal="true" aria-labelledby="layouts-title">
+      <div class="flex items-center justify-between">
+        <h2 id="layouts-title" class="text-sm font-semibold text-white">String Layouts</h2>
+        <button id="layouts-close" type="button" class="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700/90 text-slate-300 border border-slate-600/50" aria-label="Close">✕</button>
+      </div>
+      <form id="layouts-save-form" class="flex gap-2">
+        <input
+          id="layouts-name"
+          type="text"
+          maxlength="40"
+          placeholder="Layout name"
+          autocomplete="off"
+          class="flex-1 min-w-0 bg-slate-900/90 text-slate-100 border border-slate-700/80 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-cyan-400"
+        />
+        <button type="submit" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40">Save Current</button>
+      </form>
+      <p id="layouts-msg" class="text-slate-400 min-h-[1em]"></p>
+      <ul id="layouts-list" class="flex flex-col gap-1.5 max-h-[50vh] overflow-y-auto"></ul>
+    </div>
+  </div>
+
   <div class="update-bar" id="updateBar" role="status" aria-live="polite" hidden>
     <span id="updateText">A new version of Air Strings is ready.</span>
     <span class="flex gap-2"><button id="updateNow" class="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-900 text-xs font-semibold">Update now</button><button id="updateLater" class="px-3 py-1.5 rounded-lg bg-slate-700 text-slate-100 text-xs">Later</button></span>
@@ -297,6 +330,13 @@
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnHideUi = document.getElementById('btn-hide-ui');
     const btnLock = document.getElementById('btn-lock');
+    const btnLayouts = document.getElementById('btn-layouts');
+    const layoutsPanel = document.getElementById('layouts-panel');
+    const layoutsClose = document.getElementById('layouts-close');
+    const layoutsForm = document.getElementById('layouts-save-form');
+    const layoutsName = document.getElementById('layouts-name');
+    const layoutsMsg = document.getElementById('layouts-msg');
+    const layoutsList = document.getElementById('layouts-list');
     const studioHeader = document.querySelector('header');
     const studioFooter = document.querySelector('footer');
 
@@ -1238,6 +1278,7 @@
       state.uiHidden = Boolean(hidden);
       if (studioHeader) studioHeader.classList.toggle('hidden', state.uiHidden);
       if (studioFooter) studioFooter.classList.toggle('hidden', state.uiHidden);
+      if (state.uiHidden) closeLayoutsPanel();
       if (state.uiHidden && statusBanner) {
         statusBanner.classList.add('hidden');
       }
@@ -1274,6 +1315,158 @@
     btnLock.addEventListener('click', (e) => {
       e.stopPropagation();
       setStringsLocked(!state.stringsLocked);
+    });
+
+    // --- String Layouts: save / load / delete (stored in this browser) ---
+    // Anchors are stored as fractions of the screen size so a layout fits
+    // any window; pitch is recomputed from length on load.
+    const LAYOUTS_KEY = 'air-guitar-layouts-v1';
+
+    function readLayouts() {
+      try {
+        const data = JSON.parse(localStorage.getItem(LAYOUTS_KEY) || '[]');
+        return Array.isArray(data) ? data.filter((l) => l && typeof l.name === 'string' && Array.isArray(l.strings)) : [];
+      } catch (err) {
+        return [];
+      }
+    }
+
+    function writeLayouts(layouts) {
+      try {
+        localStorage.setItem(LAYOUTS_KEY, JSON.stringify(layouts));
+        return true;
+      } catch (err) {
+        console.warn('Unable to save layouts:', err);
+        return false;
+      }
+    }
+
+    function setLayoutsMsg(text, tone = 'muted') {
+      layoutsMsg.textContent = text;
+      layoutsMsg.className = 'min-h-[1em] ' + (tone === 'error' ? 'text-rose-300' : tone === 'ok' ? 'text-emerald-300' : 'text-slate-400');
+    }
+
+    function saveLayout(name) {
+      name = name.trim();
+      if (!name) return setLayoutsMsg('Enter a name for this layout.', 'error');
+      if (state.strings.length === 0) return setLayoutsMsg('There are no strings to save.', 'error');
+      const layouts = readLayouts();
+      const existing = layouts.findIndex((l) => l.name.toLowerCase() === name.toLowerCase());
+      if (existing >= 0 && !confirm(`Replace the saved layout "${layouts[existing].name}"?`)) return;
+      const w = state.width || 1;
+      const h = state.height || 1;
+      const layout = {
+        name,
+        savedAt: new Date().toISOString(),
+        root: state.rootPitchClass,
+        scale: state.scaleKey,
+        strings: state.strings.map((str) => [str.a.x / w, str.a.y / h, str.b.x / w, str.b.y / h].map((v) => Math.round(v * 10000) / 10000))
+      };
+      if (existing >= 0) layouts[existing] = layout;
+      else layouts.push(layout);
+      if (!writeLayouts(layouts)) return setLayoutsMsg('Could not save: browser storage is unavailable or full.', 'error');
+      layoutsName.value = '';
+      setLayoutsMsg(`Saved "${name}" (${layout.strings.length} strings).`, 'ok');
+      renderLayoutsList();
+    }
+
+    function loadLayout(name) {
+      if (state.stringsLocked) return setLayoutsMsg('Strings are locked — unlock to load a layout.', 'error');
+      const layout = readLayouts().find((l) => l.name === name);
+      if (!layout) return setLayoutsMsg('That layout no longer exists.', 'error');
+      if (Number.isInteger(layout.root) && layout.root >= 0 && layout.root < 12) {
+        state.rootPitchClass = layout.root;
+        selectRoot.value = String(layout.root);
+      }
+      if (typeof layout.scale === 'string' && [...selectScale.options].some((o) => o.value === layout.scale)) {
+        state.scaleKey = layout.scale;
+        selectScale.value = layout.scale;
+      }
+      state.strings = [];
+      state.particles = [];
+      state.draft = null;
+      for (const seg of layout.strings) {
+        if (!Array.isArray(seg) || seg.length !== 4 || !seg.every(Number.isFinite)) continue;
+        const created = createString(seg[0] * state.width, seg[1] * state.height, seg[2] * state.width, seg[3] * state.height);
+        if (created) {
+          created.anchorPulseA = 1;
+          created.anchorPulseB = 1;
+        }
+      }
+      stringCountEl.textContent = String(state.strings.length);
+      closeLayoutsPanel();
+      showStatus(`Loaded "${layout.name}" — ${state.strings.length} strings.`, 'ok', 2200);
+    }
+
+    function deleteLayout(name) {
+      if (!confirm(`Delete the saved layout "${name}"?`)) return;
+      if (!writeLayouts(readLayouts().filter((l) => l.name !== name))) return setLayoutsMsg('Could not delete: browser storage is unavailable.', 'error');
+      setLayoutsMsg(`Deleted "${name}".`, 'ok');
+      renderLayoutsList();
+    }
+
+    function renderLayoutsList() {
+      const layouts = readLayouts();
+      layoutsList.replaceChildren();
+      if (layouts.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'text-slate-500 py-2 text-center';
+        li.textContent = 'No saved layouts yet.';
+        layoutsList.append(li);
+        return;
+      }
+      for (const layout of layouts) {
+        const li = document.createElement('li');
+        li.className = 'flex items-center gap-2 rounded-xl bg-slate-900/70 border border-slate-700/60 px-2.5 py-1.5';
+        const info = document.createElement('div');
+        info.className = 'flex-1 min-w-0';
+        const title = document.createElement('div');
+        title.className = 'text-slate-100 font-medium truncate';
+        title.textContent = layout.name;
+        const meta = document.createElement('div');
+        meta.className = 'text-[10px] text-slate-500 font-mono-tech';
+        meta.textContent = `${layout.strings.length} strings`;
+        info.append(title, meta);
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40';
+        loadBtn.textContent = 'Load';
+        loadBtn.addEventListener('click', () => loadLayout(layout.name));
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30';
+        delBtn.textContent = 'Delete';
+        delBtn.setAttribute('aria-label', `Delete ${layout.name}`);
+        delBtn.addEventListener('click', () => deleteLayout(layout.name));
+        li.append(info, loadBtn, delBtn);
+        layoutsList.append(li);
+      }
+    }
+
+    function openLayoutsPanel() {
+      setLayoutsMsg(state.stringsLocked ? 'Strings are locked — you can save or delete, but not load.' : '');
+      renderLayoutsList();
+      layoutsPanel.hidden = false;
+    }
+
+    function closeLayoutsPanel() {
+      if (layoutsPanel) layoutsPanel.hidden = true;
+    }
+
+    btnLayouts.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLayoutsPanel();
+    });
+    layoutsClose.addEventListener('click', closeLayoutsPanel);
+    layoutsPanel.addEventListener('click', (e) => {
+      if (e.target === layoutsPanel) closeLayoutsPanel();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !layoutsPanel.hidden) closeLayoutsPanel();
+    });
+    layoutsForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      saveLayout(layoutsName.value);
     });
 
     // Restore interface elements when physically touching the screen
@@ -1608,13 +1801,12 @@
   </script>
   <script>
     // PWA-UPDATE-SYSTEM v2: auto-update, version banner, Check for updates. Do not remove this line.
-    // Air Strings keeps no saved state (no localStorage, sessionStorage
-    // or IndexedDB use) — it is a live instrument — so an update has
-    // no settings or work to preserve, and other tabs never report
-    // unsaved work. Multi-tab coordination below still guards against
+    // Air Strings' only saved state is string layouts, which are written
+    // to localStorage the moment they are saved, so an update never loses
+    // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.2.0-20261130-1';
-    const APP_VERSION='1.2.0';
+    const APP_RELEASE='1.3.0-20261130-1';
+    const APP_VERSION='1.3.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
@@ -1629,7 +1821,7 @@
       var remote = null, pendingRelease = null, checkPromise = null;
       var tabId = 'tab-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-      // No saved state in this app: there is never unsaved work.
+      // Layouts are saved immediately: there is never unsaved work.
       function isDirty(){ return false; }
 
       // Multi-tab coordination over BroadcastChannel.
