@@ -254,6 +254,13 @@
         <div id="chord-name" class="text-white font-semibold">—</div>
         <div id="chord-notes" class="text-xs text-slate-400 font-mono-tech mt-0.5">—</div>
       </div>
+      <label class="flex items-center justify-between gap-3 rounded-xl bg-slate-900/70 border border-slate-700/60 px-3 py-2.5 cursor-pointer select-none">
+        <span class="flex flex-col">
+          <span class="text-slate-100 font-medium">Hide interface after placing</span>
+          <span class="text-xs text-slate-500">Off: the controls come back once the chord is placed</span>
+        </span>
+        <input id="chord-hide-after" type="checkbox" class="h-5 w-5 accent-sky-400 shrink-0" checked />
+      </label>
       <button id="chord-place" type="button" class="h-11 rounded-xl text-sm font-semibold bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/50">
         Place Chord — then tap the screen
       </button>
@@ -400,6 +407,7 @@
     const chordNameEl = document.getElementById('chord-name');
     const chordNotesEl = document.getElementById('chord-notes');
     const chordPlaceBtn = document.getElementById('chord-place');
+    const chordHideAfter = document.getElementById('chord-hide-after');
     const optionsZone = document.getElementById('options-zone');
     const btnOptions = document.getElementById('btn-options');
     const layoutsPanel = document.getElementById('layouts-panel');
@@ -1649,6 +1657,16 @@
     ];
     const chordChoice = { root: 0, type: 'maj' };
 
+    // "Hide interface after placing" toggle, remembered in this browser
+    const CHORD_HIDE_KEY = 'air-guitar-chord-hide-after-v1';
+    try {
+      const saved = localStorage.getItem(CHORD_HIDE_KEY);
+      if (saved !== null) chordHideAfter.checked = saved === '1';
+    } catch (err) { /* storage unavailable: keep the default (on) */ }
+    chordHideAfter.addEventListener('change', () => {
+      try { localStorage.setItem(CHORD_HIDE_KEY, chordHideAfter.checked ? '1' : '0'); } catch (err) {}
+    });
+
     function chordFor(rootPc, typeKey) {
       const type = CHORD_TYPES.find((t) => t.key === typeKey) || CHORD_TYPES[0];
       const base = MIN_MIDI + rootPc; // root in octave 3, all notes stay within C3–C5
@@ -1704,7 +1722,12 @@
       created.forEach((str, i) => {
         setTimeout(() => triggerPluck(str, 0.5, 520, performance.now()), i * 45);
       });
-      // The interface stays hidden for playing; the Options button brings it back
+      // Either stay hidden for playing (the Options button brings the
+      // interface back) or return to the controls, per the panel toggle
+      if (!chordHideAfter.checked) {
+        setUiHidden(false);
+        showStatus(`Placed ${chord.label} — swipe across it to strum.`, 'ok', 2200);
+      }
       setPinchHud(state.camera.enabled ? 'HAND TRACKED' : 'IDLE', state.camera.enabled);
     }
 
@@ -2188,8 +2211,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.7.3-20261130-1';
-    const APP_VERSION='1.7.3';
+    const APP_RELEASE='1.7.4-20261130-1';
+    const APP_VERSION='1.7.4';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
