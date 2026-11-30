@@ -2229,6 +2229,10 @@
     // Builder hide toggle. Two devices' copies are merged rather than one
     // replacing the other: per layout name the newest save or delete wins,
     // so a layout saved on one device is never lost to a save on another.
+    // On a device's first sync with a hub that already has data (joining),
+    // the hub wins: its layouts replace same-named local ones, its toggle
+    // is used, and this device's old delete markers are ignored. Layouts
+    // only this device has are kept and uploaded.
     const SETTINGS_HUB = 'https://markplaga-settings-hub.netlify.app';
     const LAYOUTS_DELETED_KEY = 'air-guitar-layouts-deleted-v1';
     const TOMBSTONE_MAX_AGE_MS = 365 * 24 * 3600 * 1000;
@@ -2244,8 +2248,14 @@
       queueSyncSave();
     }
 
-    function mergeSyncData(a, b) {
+    function mergeSyncData(a, b, opts) {
       a = a || {}; b = b || {};
+      if (opts && opts.joining) {
+        const remoteNames = new Set((b.layouts || []).filter((l) => l && typeof l.name === 'string').map((l) => l.name.toLowerCase()));
+        a = { layouts: (a.layouts || []).filter((l) => l && typeof l.name === 'string' && !remoteNames.has(l.name.toLowerCase())) };
+        if (typeof b.chordHideAfter !== 'boolean') return mergeSyncData(a, b);
+        return { ...mergeSyncData(a, b), chordHideAfter: b.chordHideAfter, chordHideAt: b.chordHideAt || '' };
+      }
       const cutoff = new Date(Date.now() - TOMBSTONE_MAX_AGE_MS).toISOString();
       const deleted = {};
       for (const src of [a.deleted, b.deleted]) {

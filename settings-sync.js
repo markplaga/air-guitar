@@ -13,9 +13,13 @@
  * - Works offline: every save goes to localStorage first; unsent changes are
  *   pushed when the device is back online or the app is next opened.
  * - Without `merge`, the newest change wins, by the time it was made.
- * - With `merge(local, remote)`, both copies are combined instead (useful for
- *   lists such as saved items). It must be deterministic and return the same
- *   result whichever argument is newer.
+ * - With `merge(local, remote, { joining })`, both copies are combined instead
+ *   (useful for lists such as saved items). It must be deterministic.
+ * - First connection: if the hub has nothing for this app yet, this device's
+ *   settings are uploaded as they are. If the hub already has settings (from
+ *   another device), the hub's copy wins on this device's first sync:
+ *   without merge it replaces the local settings; with merge, `joining` is
+ *   true and merge should prefer `remote` wherever the two disagree.
  * - The access token is entered once per device and site (sync.setToken) and is
  *   shared by every app served from the same origin.
  * - Don't call sync.save from inside onRemote: that would push the same data back.
@@ -83,7 +87,9 @@
     function reconcile(remote) {
       const local = readLocal();
       const base = remote.savedAt;
-      if (!local) {
+      // Never synced this app on this device: the hub's copy takes priority.
+      const joining = !local || local.base == null;
+      if (!local || (joining && !merge)) {
         writeLocal({ data: remote.data, updatedAt: remote.updatedAt, dirty: false, base });
         notify(remote.data);
         return false;
@@ -96,7 +102,7 @@
         }
         return local.dirty || local.updatedAt > remote.updatedAt;
       }
-      const merged = merge(local.data, remote.data);
+      const merged = merge(local.data, remote.data, { joining });
       if (!same(merged, local.data)) notify(merged);
       if (same(merged, remote.data)) {
         writeLocal({ data: merged, updatedAt: remote.updatedAt, dirty: false, base });
