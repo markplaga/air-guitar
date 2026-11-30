@@ -158,6 +158,17 @@
         Clear All Strings
       </button>
 
+      <!-- Delete Strings (swipe across strings to remove them) -->
+      <button
+        id="btn-delete-mode"
+        type="button"
+        class="px-3 py-1.5 rounded-xl text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30"
+        title="Swipe across strings to delete them"
+        aria-pressed="false"
+      >
+        Delete Strings
+      </button>
+
       <!-- Fullscreen Toggle -->
       <button
         id="btn-fullscreen"
@@ -342,6 +353,7 @@
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnHideUi = document.getElementById('btn-hide-ui');
     const btnLock = document.getElementById('btn-lock');
+    const btnDeleteMode = document.getElementById('btn-delete-mode');
     const btnLayouts = document.getElementById('btn-layouts');
     const optionsZone = document.getElementById('options-zone');
     const btnOptions = document.getElementById('btn-options');
@@ -407,7 +419,9 @@
       lastPluckHudTime: 0,
       // UI visibility state
       uiHidden: false,
-      stringsLocked: false
+      stringsLocked: false,
+      deleteMode: false,
+      deleteSwipe: null // { ax, ay, bx, by } while swiping in delete mode
     };
 
     let statusTimeout = null;
@@ -916,6 +930,12 @@
       state.pointer.vx = 0;
       state.pointer.vy = 0;
 
+      // Delete mode: a press starts a swipe, it never plucks or starts a string
+      if (state.deleteMode) {
+        state.deleteSwipe = { ax: pos.x, ay: pos.y, bx: pos.x, by: pos.y };
+        return;
+      }
+
       // Strings locked: a press only strums, it never starts a new string
       if (state.stringsLocked) {
         setPinchHud('LOCKED', false);
@@ -945,7 +965,10 @@
       state.pointer.vy = dy * 60;
       state.pointer.active = true;
 
-      if (state.pointer.isDown && state.draft) {
+      if (state.deleteSwipe) {
+        state.deleteSwipe.bx = pos.x;
+        state.deleteSwipe.by = pos.y;
+      } else if (state.pointer.isDown && state.draft) {
         // Stretching a new string
         updateDraft(state.draft.a.x, state.draft.a.y, pos.x, pos.y);
       } else {
@@ -961,6 +984,12 @@
       state.pointer.isDown = false;
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
+
+      if (state.deleteSwipe) {
+        const sw = state.deleteSwipe;
+        state.deleteSwipe = null;
+        deleteStringsAlongSwipe(sw.ax, sw.ay, pos.x, pos.y);
+      }
 
       if (state.draft) {
         const created = createString(state.draft.a.x, state.draft.a.y, pos.x, pos.y);
@@ -981,6 +1010,7 @@
     });
 
     function checkPluckAlongSegment(x0, y0, x1, y1, speedPxPerSec, nowMs) {
+      if (state.deleteMode) return;
       if (Math.hypot(x1 - x0, y1 - y0) < 1.5) return;
       for (const str of state.strings) {
         const hit = segmentIntersection(x0, y0, x1, y1, str.a.x, str.a.y, str.b.x, str.b.y);
@@ -1335,9 +1365,44 @@
       setUiHidden(!state.uiHidden);
     });
 
+    function stringsCrossedBy(x0, y0, x1, y1) {
+      return state.strings.filter((str) => segmentIntersection(x0, y0, x1, y1, str.a.x, str.a.y, str.b.x, str.b.y));
+    }
+
+    function deleteStringsAlongSwipe(x0, y0, x1, y1) {
+      if (Math.hypot(x1 - x0, y1 - y0) < 4) return;
+      const doomed = new Set(stringsCrossedBy(x0, y0, x1, y1));
+      if (doomed.size === 0) return;
+      state.strings = state.strings.filter((str) => !doomed.has(str));
+      stringCountEl.textContent = String(state.strings.length);
+      showStatus(`Deleted ${doomed.size} string${doomed.size === 1 ? '' : 's'}.`, 'amber', 1600);
+    }
+
+    function setDeleteMode(on) {
+      state.deleteMode = Boolean(on) && !state.stringsLocked;
+      state.deleteSwipe = null;
+      if (state.deleteMode) state.draft = null;
+      btnDeleteMode.textContent = state.deleteMode ? 'Done Deleting' : 'Delete Strings';
+      btnDeleteMode.setAttribute('aria-pressed', String(state.deleteMode));
+      btnDeleteMode.classList.toggle('ring-2', state.deleteMode);
+      btnDeleteMode.classList.toggle('ring-rose-400', state.deleteMode);
+      if (state.deleteMode) {
+        setPinchHud('DELETE', true);
+        showStatus('Swipe across strings to delete them.', 'amber', 2400);
+      } else if (!state.camera.enabled) {
+        setPinchHud('IDLE', false);
+      }
+    }
+
+    btnDeleteMode.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setDeleteMode(!state.deleteMode);
+    });
+
     function setStringsLocked(locked) {
       state.stringsLocked = Boolean(locked);
       if (state.stringsLocked) {
+        setDeleteMode(false);
         state.draft = null;
         state.camera.twoHandPinching = false;
         state.camera.pinchA = null;
@@ -1349,6 +1414,8 @@
       btnSamples.classList.toggle('opacity-40', state.stringsLocked);
       btnClear.disabled = state.stringsLocked;
       btnClear.classList.toggle('opacity-40', state.stringsLocked);
+      btnDeleteMode.disabled = state.stringsLocked;
+      btnDeleteMode.classList.toggle('opacity-40', state.stringsLocked);
       if (state.stringsLocked) {
         setPinchHud('LOCKED', false);
         setUiHidden(true);
@@ -1541,6 +1608,31 @@
       // 5. Render active string draft while stretching
       if (state.draft) {
         drawDraftString(state.draft, nowSec);
+      }
+
+      // 5b. Delete swipe: red line, with the strings it would remove highlighted
+      if (state.deleteSwipe) {
+        const sw = state.deleteSwipe;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(251, 113, 133, 0.95)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]);
+        ctx.shadowColor = 'rgba(251, 113, 133, 0.8)';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(sw.ax, sw.ay);
+        ctx.lineTo(sw.bx, sw.by);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 5;
+        for (const str of stringsCrossedBy(sw.ax, sw.ay, sw.bx, sw.by)) {
+          ctx.beginPath();
+          ctx.moveTo(str.a.x, str.a.y);
+          ctx.lineTo(str.b.x, str.b.y);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       // 6. Render & update overtone shimmer particles
@@ -1844,8 +1936,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.4.0-20261130-1';
-    const APP_VERSION='1.4.0';
+    const APP_RELEASE='1.5.0-20261130-1';
+    const APP_VERSION='1.5.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
