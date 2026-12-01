@@ -22,6 +22,10 @@
  *   true and merge should prefer `remote` wherever the two disagree.
  * - The access token is entered once per device and site (sync.setToken) and is
  *   shared by every app served from the same origin.
+ * - Version history: the hub keeps the 5 previous versions of each app's
+ *   settings (sync.historyUrl opens the hub's history page). Restoring a
+ *   version replaces the settings on every device, discarding changes that
+ *   were not yet sent; the replaced version stays in history.
  * - Don't call sync.save from inside onRemote: that would push the same data back.
  */
 (function () {
@@ -40,6 +44,21 @@
       ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : x);
   const same = (a, b) => stable(a) === stable(b);
+
+  /** A short label for this device, e.g. "iPhone · Safari", stored with each save. */
+  function deviceLabel() {
+    try {
+      const ua = navigator.userAgent;
+      const os = /iPhone/.test(ua) ? "iPhone"
+        : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad"
+        : /Android/.test(ua) ? "Android" : /CrOS/.test(ua) ? "Chromebook"
+        : /Macintosh|Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "Device";
+      const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox"
+        : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "browser";
+      const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+      return `${os} · ${browser}${installed ? " (app)" : ""}`;
+    } catch { return "Device"; }
+  }
 
   // Connect link: opening an app as .../#settings-token=<token> stores the
   // token for this site and removes it from the address bar. The part after
@@ -61,7 +80,11 @@
     let pushTimer = null, pushing = null;
     let status = { state: "off", message: "Not connected" };
 
-    /** Local record: { data, updatedAt, dirty, base } (base: savedAt of the hub copy last merged with) */
+    /**
+     * Local record: { data, updatedAt, dirty, base, reset }
+     * base: savedAt of the hub copy last synced with (null until the first sync).
+     * reset: resetAt of the last restore seen (null if none).
+     */
     const readLocal = () => {
       try { return JSON.parse(ls.get(localKey)) || null; } catch { return null; }
     };
@@ -101,28 +124,33 @@
     function reconcile(remote) {
       const local = readLocal();
       const base = remote.savedAt;
+      const reset = remote.resetAt ?? null;
       // Never synced this app on this device: the hub's copy takes priority.
       const joining = !local || local.base == null;
-      if (!local || (joining && !merge)) {
-        writeLocal({ data: remote.data, updatedAt: remote.updatedAt, dirty: false, base });
+      // A version was restored from history since this device last synced:
+      // the restored settings replace this device's, unsent changes included.
+      const restored = !!local && !joining && reset !== (local.reset ?? null);
+      if (!local || restored || (joining && !merge)) {
+        writeLocal({ data: remote.data, updatedAt: remote.updatedAt, dirty: false, base, reset });
         notify(remote.data);
         return false;
       }
       if (!merge) {
         if (remote.updatedAt > local.updatedAt) {
-          writeLocal({ data: remote.data, updatedAt: remote.updatedAt, dirty: false, base });
+          writeLocal({ data: remote.data, updatedAt: remote.updatedAt, dirty: false, base, reset });
           notify(remote.data);
           return false;
         }
+        writeLocal({ ...local, reset });
         return local.dirty || local.updatedAt > remote.updatedAt;
       }
       const merged = merge(local.data, remote.data, { joining });
       if (!same(merged, local.data)) notify(merged);
       if (same(merged, remote.data)) {
-        writeLocal({ data: merged, updatedAt: remote.updatedAt, dirty: false, base });
+        writeLocal({ data: merged, updatedAt: remote.updatedAt, dirty: false, base, reset });
         return false;
       }
-      writeLocal({ data: merged, updatedAt: Math.max(Date.now(), remote.updatedAt + 1), dirty: true, base });
+      writeLocal({ data: merged, updatedAt: Math.max(Date.now(), remote.updatedAt + 1), dirty: true, base, reset });
       return true;
     }
 
@@ -154,7 +182,9 @@
           for (let attempt = 0; attempt < 3; attempt++) {
             const local = readLocal();
             const res = await request("PUT", {
-              data: local.data, updatedAt: local.updatedAt,
+              data: local.data, updatedAt: local.updatedAt, device: deviceLabel(),
+              // The hub refuses the save if a version was restored that we haven't seen.
+              reset: local.reset ?? null,
               // With merge, the hub refuses the save if anyone saved since we last merged.
               ...(merge ? { base: local.base ?? null } : {}),
             });
@@ -165,7 +195,7 @@
             }
             if (res.status !== 200) return failed(res);
             const now = readLocal();
-            if (now) writeLocal({ ...now, dirty: now.updatedAt === local.updatedAt ? false : now.dirty, base: res.payload.savedAt });
+            if (now) writeLocal({ ...now, dirty: now.updatedAt === local.updatedAt ? false : now.dirty, base: res.payload.savedAt, reset: res.payload.resetAt ?? null });
             return setStatus("ok", "Synced");
           }
           setStatus("error", "Could not settle changes with the hub; will retry");
@@ -198,12 +228,15 @@
       current() { return readLocal()?.data ?? null; },
       /** Save locally now and push to the hub shortly after. */
       save(data) {
-        writeLocal({ data, updatedAt: Date.now(), dirty: true, base: readLocal()?.base ?? null });
+        const prev = readLocal();
+        writeLocal({ data, updatedAt: Date.now(), dirty: true, base: prev?.base ?? null, reset: prev?.reset ?? null });
         if (!token()) return;
         clearTimeout(pushTimer);
         pushTimer = setTimeout(push, PUSH_DELAY_MS);
       },
       pull,
+      /** The hub's version-history page for this app. */
+      historyUrl: hub.replace(/\/+$/, "") + "/#app=" + encodeURIComponent(app),
       onRemote(cb) { listeners.remote.add(cb); return () => listeners.remote.delete(cb); },
       onStatus(cb) { listeners.status.add(cb); cb(status); return () => listeners.status.delete(cb); },
       get status() { return status; },

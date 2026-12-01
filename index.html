@@ -303,6 +303,7 @@
           <button id="sync-now" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-600/50">Sync now</button>
           <button id="sync-disconnect" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-300 border border-slate-600/50">Disconnect this device</button>
         </div>
+        <a id="sync-history" target="_blank" rel="noopener" class="text-cyan-300 hover:text-cyan-200" hidden>Version history (last 5 saves) ›</a>
         <p class="text-slate-500">Saved layouts and the Chord Builder hide setting are kept on this device and, once connected, in your settings hub so your other devices get them too.</p>
       </div>
     </div>
@@ -2342,6 +2343,7 @@
         const connected = settingsSync.hasToken();
         syncConnectForm.hidden = connected;
         syncConnected.hidden = !connected;
+        document.getElementById('sync-history').hidden = !connected;
       });
       syncConnectForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -2355,6 +2357,7 @@
         }
       });
       document.getElementById('sync-now').addEventListener('click', () => settingsSync.pull());
+      document.getElementById('sync-history').href = settingsSync.historyUrl;
       document.getElementById('sync-disconnect').addEventListener('click', () => settingsSync.clearToken());
       // Record what is on this device now (layouts saved before sync
       // existed included), then check the hub.
@@ -2378,8 +2381,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.8.1-20261130-1';
-    const APP_VERSION='1.8.1';
+    const APP_RELEASE='1.9.0-20261201-1';
+    const APP_VERSION='1.9.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
