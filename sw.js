@@ -21,12 +21,12 @@
 //   changes, so there is nothing to preserve across an update; the
 //   page reports no unsaved work to other tabs. Requests to the
 //   settings hub are cross-origin and never intercepted.
-const RELEASE = '1.9.0-20261201-1';
-const DISPLAY_VERSION = '1.9.0';
+const RELEASE = '1.10.0-20261201-1';
+const DISPLAY_VERSION = '1.10.0';
 const NAMESPACE = 'pwa::markplaga/air-guitar::';
 const CACHE = NAMESPACE + RELEASE;
 const SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'settings-sync.js',
+  './', 'index.html', 'manifest.webmanifest', 'settings-hub-loader.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
@@ -35,7 +35,7 @@ const SHELL = [
 // plus one of these; at the site root the base path is empty.
 const SHELL_PATHS = new Set([
   '/air-guitar/', '/air-guitar/index.html', '/air-guitar/manifest.webmanifest',
-  '/air-guitar/settings-sync.js', '/settings-sync.js',
+  '/air-guitar/settings-hub-loader.js', '/settings-hub-loader.js',
   '/air-guitar/icons/icon.svg', '/air-guitar/icons/icon-192.png',
   '/air-guitar/icons/icon-512.png', '/air-guitar/icons/icon-maskable-512.png',
   '/air-guitar/icons/apple-touch-icon.png',

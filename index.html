@@ -19,7 +19,7 @@
   <!-- MediaPipe Hands via CDN for optional webcam hand tracking -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-  <script src="settings-sync.js"></script>
+  <script src="settings-hub-loader.js"></script>
   <style>
     /* Custom styling for dark studio aesthetic and responsive full-viewport canvas */
     :root {
@@ -289,23 +289,9 @@
       </form>
       <p id="layouts-msg" class="text-slate-400 min-h-[1em]"></p>
       <ul id="layouts-list" class="flex flex-col gap-1.5 max-h-[50vh] overflow-y-auto"></ul>
-      <div class="flex flex-col gap-2 border-t border-slate-700/60 pt-3">
-        <div class="flex items-baseline justify-between gap-2">
-          <span class="text-slate-200 font-medium">Sync across devices</span>
-          <span id="sync-status" class="text-[11px] text-slate-400">Not connected</span>
-        </div>
-        <form id="sync-connect" class="flex gap-2">
-          <input id="sync-token" type="password" placeholder="Settings hub token" autocomplete="current-password" aria-label="Settings hub token"
-            class="flex-1 min-w-0 bg-slate-900/90 text-slate-100 border border-slate-700/80 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-cyan-400" />
-          <button type="submit" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40">Connect</button>
-        </form>
-        <div id="sync-connected" class="flex gap-2" hidden>
-          <button id="sync-now" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-600/50">Sync now</button>
-          <button id="sync-disconnect" type="button" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-slate-300 border border-slate-600/50">Disconnect this device</button>
-        </div>
-        <a id="sync-history" target="_blank" rel="noopener" class="text-cyan-300 hover:text-cyan-200" hidden>Version history (last 5 saves) ›</a>
-        <p class="text-slate-500">Saved layouts and the Chord Builder hide setting are kept on this device and, once connected, in your settings hub so your other devices get them too.</p>
-      </div>
+      <!-- Settings Hub panel, rendered by settings-hub-loader.js -->
+      <div id="sync-panel" class="border-t border-slate-700/60 pt-3 text-slate-200"
+        style="--settings-hub-accent:#22d3ee;--settings-hub-accent-text:#0f172a;--settings-hub-radius:12px"></div>
     </div>
   </div>
 
@@ -2234,7 +2220,6 @@
     // the hub wins: its layouts replace same-named local ones, its toggle
     // is used, and this device's old delete markers are ignored. Layouts
     // only this device has are kept and uploaded.
-    const SETTINGS_HUB = 'https://markplaga-settings-hub.netlify.app';
     const LAYOUTS_DELETED_KEY = 'air-guitar-layouts-deleted-v1';
     const TOMBSTONE_MAX_AGE_MS = 365 * 24 * 3600 * 1000;
 
@@ -2301,18 +2286,10 @@
       return mergeSyncData(data, data); // canonical order
     }
 
-    const settingsSync = window.SettingsSync
-      ? window.SettingsSync.createSettingsSync({ app: 'air-guitar', hub: SETTINGS_HUB, merge: mergeSyncData })
-      : null;
-    let syncSaveTimer = null;
+    const SYNC_APP = 'air-guitar';
+    // Called after every change to synced data (layouts, delete markers, toggle).
     function queueSyncSave() {
-      if (!settingsSync) return;
-      clearTimeout(syncSaveTimer);
-      syncSaveTimer = setTimeout(() => {
-        const data = localSyncData();
-        const cur = settingsSync.current();
-        if (!cur || JSON.stringify(mergeSyncData(cur, cur)) !== JSON.stringify(data)) settingsSync.save(data);
-      }, 0);
+      if (window.SettingsHub) window.SettingsHub.changed(SYNC_APP);
     }
 
     function applySyncData(data) {
@@ -2330,42 +2307,32 @@
       if (!layoutsPanel.hidden) renderLayoutsList();
     }
 
-    if (settingsSync) {
-      const syncStatusEl = document.getElementById('sync-status');
-      const syncConnectForm = document.getElementById('sync-connect');
-      const syncConnected = document.getElementById('sync-connected');
-      const syncTokenInput = document.getElementById('sync-token');
-      settingsSync.onRemote(applySyncData);
-      settingsSync.onStatus(({ state, message }) => {
-        syncStatusEl.textContent = message;
-        syncStatusEl.className = 'text-[11px] ' + (state === 'ok' ? 'text-emerald-300' : (state === 'error' || state === 'unauthorized') ? 'text-rose-300'
-          : state === 'offline' ? 'text-amber-300' : 'text-slate-400');
-        const connected = settingsSync.hasToken();
-        syncConnectForm.hidden = connected;
-        syncConnected.hidden = !connected;
-        document.getElementById('sync-history').hidden = !connected;
-      });
-      syncConnectForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (!syncTokenInput.value.trim()) return;
-        const ok = await settingsSync.setToken(syncTokenInput.value);
-        if (ok) syncTokenInput.value = '';
-        else if (settingsSync.status.state === 'unauthorized') {
-          settingsSync.clearToken();
-          syncStatusEl.textContent = 'That token was rejected. Check it was copied exactly.';
-          syncStatusEl.className = 'text-[11px] text-rose-300';
+    if (window.SettingsHub) {
+      window.SettingsHub.use({
+        app: SYNC_APP,
+        panel: '#sync-panel',
+        getData: localSyncData,
+        applyData: applySyncData,
+        merge: mergeSyncData,
+        describe: {
+          title: 'Air Strings',
+          ignore: ['deleted', 'chordHideAt'],
+          fields: {
+            layouts: {
+              label: 'layout',
+              list: {
+                key: 'name', count: 'strings', ignore: ['savedAt'],
+                fields: {
+                  root: { label: 'key', values: { 0: 'C', 1: 'C♯', 2: 'D', 3: 'E♭', 4: 'E', 5: 'F', 6: 'F♯', 7: 'G', 8: 'A♭', 9: 'A', 10: 'B♭', 11: 'B' } },
+                  scale: { label: 'scale' },
+                  strings: { label: 'strings' }
+                }
+              }
+            },
+            chordHideAfter: { label: 'Hide interface after placing', values: { true: 'on', false: 'off' } }
+          }
         }
-      });
-      document.getElementById('sync-now').addEventListener('click', () => settingsSync.pull());
-      document.getElementById('sync-history').href = settingsSync.historyUrl;
-      document.getElementById('sync-disconnect').addEventListener('click', () => settingsSync.clearToken());
-      // Record what is on this device now (layouts saved before sync
-      // existed included), then check the hub.
-      queueSyncSave();
-      settingsSync.load();
-    } else {
-      document.getElementById('sync-connect').hidden = true;
-      document.getElementById('sync-status').textContent = 'Unavailable';
+      }).catch(() => { /* sync unavailable: the app works on its own */ });
     }
 
     // --- Initialization ---
@@ -2381,8 +2348,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.9.0-20261201-1';
-    const APP_VERSION='1.9.0';
+    const APP_RELEASE='1.10.0-20261201-1';
+    const APP_VERSION='1.10.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
