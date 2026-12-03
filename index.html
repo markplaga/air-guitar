@@ -197,16 +197,12 @@
         <section class="flex flex-col gap-1.5" aria-label="Perform">
           <h2 class="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 px-0.5">Perform</h2>
           <div class="flex flex-wrap items-center gap-2">
-            <button
-              id="btn-downstroke"
-              type="button"
-              class="h-10 px-3.5 rounded-xl text-sm font-medium border flex items-center gap-2 whitespace-nowrap bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border-slate-600/50"
-              title="When on, strings only sound when you strum downward"
-              aria-pressed="false"
-            >
-              <span id="downstroke-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
-              Downstrokes Only
-            </button>
+            <div class="h-10 flex items-center rounded-xl border border-slate-600/50 overflow-hidden" role="group" aria-label="Strum direction" title="Which strum direction makes strings sound">
+              <span class="h-full flex items-center px-3 text-xs text-slate-400 bg-slate-900/80 border-r border-slate-600/50">Strum</span>
+              <button type="button" data-strum="any" class="strum-btn h-full px-3 text-sm font-medium" title="Strings sound in any direction">Any</button>
+              <button type="button" data-strum="down" class="strum-btn h-full px-3 text-sm font-medium border-l border-slate-600/50" title="Strings only sound when you strum downward">↓ Down</button>
+              <button type="button" data-strum="up" class="strum-btn h-full px-3 text-sm font-medium border-l border-slate-600/50" title="Strings only sound when you strum upward">↑ Up</button>
+            </div>
             <button
               id="btn-lock"
               type="button"
@@ -425,8 +421,7 @@
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnHideUi = document.getElementById('btn-hide-ui');
     const btnLock = document.getElementById('btn-lock');
-    const btnDownstroke = document.getElementById('btn-downstroke');
-    const downstrokeDot = document.getElementById('downstroke-dot');
+    const strumButtons = [...document.querySelectorAll('.strum-btn')];
     const btnDeleteMode = document.getElementById('btn-delete-mode');
     const btnLayouts = document.getElementById('btn-layouts');
     const btnChords = document.getElementById('btn-chords');
@@ -504,7 +499,7 @@
       uiHidden: false,
       stringsLocked: false,
       deleteMode: false,
-      downstrokeOnly: false, // when true, only downward movement plucks
+      strumDirection: 'any', // 'any' | 'down' | 'up': which movement plucks
       stringShape: 'line', // shape of new strings and chords: 'line' | 'circle'
       chordPlacement: null, // { name, midis } while waiting for the tap that places a chord
       deleteSwipe: null // { ax, ay, bx, by } while swiping in delete mode
@@ -1236,8 +1231,9 @@
     function checkPluckAlongSegment(x0, y0, x1, y1, speedPxPerSec, nowMs) {
       if (state.deleteMode) return;
       if (Math.hypot(x1 - x0, y1 - y0) < 1.5) return;
-      // Downstrokes only: ignore any movement that isn't heading down the screen
-      if (state.downstrokeOnly && y1 <= y0) return;
+      // Strum direction: ignore movement that isn't heading the chosen way
+      if (state.strumDirection === 'down' && y1 <= y0) return;
+      if (state.strumDirection === 'up' && y1 >= y0) return;
       for (const str of state.strings) {
         const hit = stringHitBySegment(str, x0, y0, x1, y1);
         if (hit) {
@@ -1628,28 +1624,41 @@
       setDeleteMode(!state.deleteMode);
     });
 
-    // Downstrokes Only toggle, remembered in this browser
-    const DOWNSTROKE_KEY = 'air-guitar-downstroke-only-v1';
+    // Strum direction (Any / Down / Up), remembered in this browser
+    const STRUM_DIR_KEY = 'air-guitar-strum-direction-v1';
+    const OLD_DOWNSTROKE_KEY = 'air-guitar-downstroke-only-v1'; // 1.12.0's toggle
 
-    function setDownstrokeOnly(on) {
-      state.downstrokeOnly = Boolean(on);
-      btnDownstroke.setAttribute('aria-pressed', String(state.downstrokeOnly));
-      btnDownstroke.classList.toggle('bg-amber-500/20', state.downstrokeOnly);
-      btnDownstroke.classList.toggle('text-amber-100', state.downstrokeOnly);
-      btnDownstroke.classList.toggle('border-amber-400/60', state.downstrokeOnly);
-      btnDownstroke.classList.toggle('bg-slate-800/90', !state.downstrokeOnly);
-      btnDownstroke.classList.toggle('text-slate-200', !state.downstrokeOnly);
-      btnDownstroke.classList.toggle('border-slate-600/50', !state.downstrokeOnly);
-      downstrokeDot.className = 'w-2 h-2 rounded-full ' + (state.downstrokeOnly ? 'bg-amber-300 shadow-[0_0_8px_#fcd34d]' : 'bg-slate-500');
-      try { localStorage.setItem(DOWNSTROKE_KEY, state.downstrokeOnly ? '1' : '0'); } catch (err) {}
+    function setStrumDirection(dir) {
+      state.strumDirection = dir === 'down' || dir === 'up' ? dir : 'any';
+      for (const b of strumButtons) {
+        const on = b.dataset.strum === state.strumDirection;
+        const tint = b.dataset.strum === 'any' ? ['bg-sky-500/30', 'text-sky-100'] : ['bg-amber-500/25', 'text-amber-100'];
+        b.setAttribute('aria-pressed', String(on));
+        tint.forEach((c) => b.classList.toggle(c, on));
+        b.classList.toggle('bg-slate-800/90', !on);
+        b.classList.toggle('text-slate-300', !on);
+        b.classList.toggle('hover:bg-slate-700/90', !on);
+      }
+      try { localStorage.setItem(STRUM_DIR_KEY, state.strumDirection); } catch (err) {}
     }
 
-    btnDownstroke.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setDownstrokeOnly(!state.downstrokeOnly);
-      showStatus(state.downstrokeOnly ? 'Downstrokes only — strum downward to play.' : 'Strumming in any direction.', 'ok', 1800);
-    });
-    try { setDownstrokeOnly(localStorage.getItem(DOWNSTROKE_KEY) === '1'); } catch (err) { setDownstrokeOnly(false); }
+    const STRUM_MESSAGES = {
+      any: 'Strumming in any direction.',
+      down: 'Downstrokes only — strum downward to play.',
+      up: 'Upstrokes only — strum upward to play.'
+    };
+    for (const b of strumButtons) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setStrumDirection(b.dataset.strum);
+        showStatus(STRUM_MESSAGES[state.strumDirection], 'ok', 1800);
+      });
+    }
+    try {
+      let saved = localStorage.getItem(STRUM_DIR_KEY);
+      if (saved === null && localStorage.getItem(OLD_DOWNSTROKE_KEY) === '1') saved = 'down';
+      setStrumDirection(saved || 'any');
+    } catch (err) { setStrumDirection('any'); }
 
     function setStringsLocked(locked) {
       state.stringsLocked = Boolean(locked);
@@ -2622,8 +2631,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.12.0-20261203-1';
-    const APP_VERSION='1.12.0';
+    const APP_RELEASE='1.13.0-20261203-1';
+    const APP_VERSION='1.13.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
