@@ -146,6 +146,10 @@
         <section class="flex flex-col gap-1.5" aria-label="Strings">
           <h2 class="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 px-0.5">Strings</h2>
           <div class="flex flex-wrap items-center gap-2">
+            <div class="h-10 flex rounded-xl border border-slate-600/50 overflow-hidden" role="group" aria-label="String shape">
+              <button type="button" data-shape="line" class="shape-btn h-full px-3 text-sm font-medium" title="New strings and chords are straight lines">Lines</button>
+              <button type="button" data-shape="circle" class="shape-btn h-full px-3 text-sm font-medium border-l border-slate-600/50" title="New strings and chords are circles">Circles</button>
+            </div>
             <button
               id="btn-samples"
               type="button"
@@ -255,6 +259,16 @@
         <div id="chord-name" class="text-white font-semibold">—</div>
         <div id="chord-notes" class="text-xs text-slate-400 font-mono-tech mt-0.5">—</div>
       </div>
+      <div class="flex items-center justify-between gap-3 rounded-xl bg-slate-900/70 border border-slate-700/60 px-3 py-2.5">
+        <span class="flex flex-col">
+          <span class="text-slate-100 font-medium">String shape</span>
+          <span class="text-xs text-slate-500">Circles are concentric, centred where you tap</span>
+        </span>
+        <div class="h-10 flex rounded-xl border border-slate-600/50 overflow-hidden" role="group" aria-label="String shape">
+              <button type="button" data-shape="line" class="shape-btn h-full px-3 text-sm font-medium" title="New strings and chords are straight lines">Lines</button>
+              <button type="button" data-shape="circle" class="shape-btn h-full px-3 text-sm font-medium border-l border-slate-600/50" title="New strings and chords are circles">Circles</button>
+            </div>
+      </div>
       <label class="flex items-center justify-between gap-3 rounded-xl bg-slate-900/70 border border-slate-700/60 px-3 py-2.5 cursor-pointer select-none">
         <span class="flex flex-col">
           <span class="text-slate-100 font-medium">Hide interface after placing</span>
@@ -265,7 +279,7 @@
       <button id="chord-place" type="button" class="h-11 rounded-xl text-sm font-semibold bg-sky-500/25 hover:bg-sky-500/35 text-sky-100 border border-sky-400/50">
         Place Chord — then tap the screen
       </button>
-      <p class="text-xs text-slate-500 -mt-2">The strings overlap, centred where you tap, so one swipe strums them all. Chord strings keep their notes even if you change Root or Scale. Press Escape to cancel placing.</p>
+      <p class="text-xs text-slate-500 -mt-2">The strings overlap, centred where you tap, so one swipe strums them all (with circles, swipe outward from the centre). Chord strings keep their notes even if you change Root or Scale. Press Escape to cancel placing.</p>
     </div>
   </div>
 
@@ -478,6 +492,7 @@
       uiHidden: false,
       stringsLocked: false,
       deleteMode: false,
+      stringShape: 'line', // shape of new strings and chords: 'line' | 'circle'
       chordPlacement: null, // { name, midis } while waiting for the tap that places a chord
       deleteSwipe: null // { ax, ay, bx, by } while swiping in delete mode
     };
@@ -574,10 +589,23 @@
       return { midi: bestMidi, snapped: true };
     }
 
+    // Circles map diameter to pitch on a compressed scale, so the lowest
+    // note's circle still fits within the shorter side of the screen.
+    function circleScale() {
+      const maxSpan = Math.max(240, Math.min(state.width * 0.72, 920));
+      const maxCircle = Math.max(160, Math.min(maxSpan, Math.min(state.width, state.height) * 0.85));
+      return maxSpan / maxCircle;
+    }
+
+    // Length that sets a string's pitch (a circle's diameter is scaled up)
+    function pitchLength(lengthPx, shape) {
+      return shape === 'circle' ? lengthPx * circleScale() : lengthPx;
+    }
+
     function refreshAllStringPitches() {
       for (const s of state.strings) {
         if (Number.isFinite(s.fixedMidi)) continue; // chord strings keep their exact note
-        const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+        const len = pitchLength(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), s.shape);
         const mapped = lengthToMidi(len);
         s.midi = mapped.midi;
         s.freq = midiToFreq(mapped.midi);
@@ -763,9 +791,11 @@
     }
 
     // --- String Creation, Plucking & Physics ---
-    function createString(ax, ay, bx, by) {
+    // A circle string keeps the same two points as a line: they are opposite
+    // ends of its diameter, so pitch (from length) is the same for both shapes.
+    function createString(ax, ay, bx, by, shape = state.stringShape) {
       if (state.stringsLocked) return null;
-      const len = Math.hypot(bx - ax, by - ay);
+      const len = pitchLength(Math.hypot(bx - ax, by - ay), shape);
       if (len < MIN_STRING_LEN_PX) return null;
 
       const mapped = lengthToMidi(len);
@@ -775,6 +805,7 @@
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         a: { x: ax, y: ay },
         b: { x: bx, y: by },
+        shape: shape === 'circle' ? 'circle' : 'line',
         midi: mapped.midi,
         freq: midiToFreq(mapped.midi),
         noteName: midiToNoteName(mapped.midi),
@@ -836,8 +867,15 @@
       str.anchorPulseB = 1;
 
       // Spawn overtone shimmer particles at pluck point
-      const pluckX = str.a.x + (str.b.x - str.a.x) * clampedP;
-      const pluckY = str.a.y + (str.b.y - str.a.y) * clampedP;
+      let pluckX = str.a.x + (str.b.x - str.a.x) * clampedP;
+      let pluckY = str.a.y + (str.b.y - str.a.y) * clampedP;
+      if (str.shape === 'circle') {
+        // On a circle, p runs around the rim
+        const g = circleGeom(str);
+        const ang = g.t0 + clampedP * Math.PI * 2;
+        pluckX = g.cx + Math.cos(ang) * g.r;
+        pluckY = g.cy + Math.sin(ang) * g.r;
+      }
       spawnPluckParticles(pluckX, pluckY, str.hue, brightness, normVel);
     }
 
@@ -884,6 +922,78 @@
       return null;
     }
 
+    // --- Circle strings ---
+    function circleGeom(str) {
+      const cx = (str.a.x + str.b.x) * 0.5;
+      const cy = (str.a.y + str.b.y) * 0.5;
+      return {
+        cx,
+        cy,
+        r: Math.max(1, Math.hypot(str.b.x - str.a.x, str.b.y - str.a.y) * 0.5),
+        t0: Math.atan2(str.a.y - cy, str.a.x - cx) // s = 0 sits at point a
+      };
+    }
+
+    // First point where segment (x0,y0)->(x1,y1) crosses the circle's rim,
+    // as { p } with p = position around the rim in [0, 1)
+    function segmentCircleHit(x0, y0, x1, y1, g) {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const fx = x0 - g.cx;
+      const fy = y0 - g.cy;
+      const A = dx * dx + dy * dy;
+      if (A < 1e-9) return null;
+      const B = 2 * (fx * dx + fy * dy);
+      const C = fx * fx + fy * fy - g.r * g.r;
+      const disc = B * B - 4 * A * C;
+      if (disc < 0) return null;
+      const sq = Math.sqrt(disc);
+      const t1 = (-B - sq) / (2 * A);
+      const t2 = (-B + sq) / (2 * A);
+      const t = t1 >= 0 && t1 <= 1 ? t1 : t2 >= 0 && t2 <= 1 ? t2 : null;
+      if (t === null) return null;
+      const ang = Math.atan2(y0 + dy * t - g.cy, x0 + dx * t - g.cx);
+      let p = (ang - g.t0) / (Math.PI * 2);
+      p -= Math.floor(p);
+      return { p };
+    }
+
+    // Does a movement segment cross this string (either shape)?
+    function stringHitBySegment(str, x0, y0, x1, y1) {
+      return str.shape === 'circle'
+        ? segmentCircleHit(x0, y0, x1, y1, circleGeom(str))
+        : segmentIntersection(x0, y0, x1, y1, str.a.x, str.a.y, str.b.x, str.b.y);
+    }
+
+    // Path of a string at rest, for highlights
+    function traceStringPath(str) {
+      ctx.beginPath();
+      if (str.shape === 'circle') {
+        const g = circleGeom(str);
+        ctx.arc(g.cx, g.cy, g.r, 0, Math.PI * 2);
+      } else {
+        ctx.moveTo(str.a.x, str.a.y);
+        ctx.lineTo(str.b.x, str.b.y);
+      }
+    }
+
+    // Radial displacement of a closed loop: low ring modes around the pluck
+    // point (no fixed ends), plus the same brief initial bow as a line
+    function evalCircleDisplacement(str, s, nowSec) {
+      if (!str.vibrating) return 0;
+      const dt = Math.max(0, nowSec - str.pluckTime);
+      const envelope = Math.exp(-str.gamma * dt);
+      if (envelope < 0.015) {
+        str.vibrating = false;
+        return 0;
+      }
+      const d = (s - str.pluckP) * Math.PI * 2;
+      const osc = Math.cos(str.omega * dt + str.phase);
+      const ring = str.amp * 0.8 * envelope * osc * (0.55 * Math.cos(2 * d) + 0.45 * Math.cos(3 * d));
+      const bow = str.bendAmount * Math.exp(-dt * 28) * Math.pow(Math.max(0, Math.cos(d)), 4);
+      return ring + bow * 0.35;
+    }
+
     /**
      * Evaluates displacement along a vibrating string at normalized coordinate s in [0, 1]
      * at current time `nowSec`.
@@ -916,7 +1026,8 @@
         state.draft = null;
         return;
       }
-      const len = Math.hypot(bx - ax, by - ay);
+      const rawLen = Math.hypot(bx - ax, by - ay);
+      const len = pitchLength(rawLen, state.stringShape);
       const mapped = lengthToMidi(len);
       const roundedMidi = Math.round(mapped.midi);
 
@@ -931,7 +1042,8 @@
       state.draft = {
         a: { x: ax, y: ay },
         b: { x: bx, y: by },
-        length: len,
+        length: len, // pitch length (a circle's diameter, scaled)
+        rawLength: rawLen,
         midi: mapped.midi,
         noteName: midiToNoteName(mapped.midi),
         snapped: mapped.snapped,
@@ -958,7 +1070,7 @@
       ];
 
       for (const cfg of configs) {
-        createString(cfg.cx - cfg.span * 0.5, cfg.y, cfg.cx + cfg.span * 0.5, cfg.y);
+        createString(cfg.cx - cfg.span * 0.5, cfg.y, cfg.cx + cfg.span * 0.5, cfg.y, 'line');
       }
 
       // Gently pluck the middle sample string so user hears immediate feedback
@@ -1082,7 +1194,7 @@
       if (state.deleteMode) return;
       if (Math.hypot(x1 - x0, y1 - y0) < 1.5) return;
       for (const str of state.strings) {
-        const hit = segmentIntersection(x0, y0, x1, y1, str.a.x, str.a.y, str.b.x, str.b.y);
+        const hit = stringHitBySegment(str, x0, y0, x1, y1);
         if (hit) {
           triggerPluck(str, hit.p, Math.max(speedPxPerSec, 320), nowMs);
         }
@@ -1438,7 +1550,7 @@
     });
 
     function stringsCrossedBy(x0, y0, x1, y1) {
-      return state.strings.filter((str) => segmentIntersection(x0, y0, x1, y1, str.a.x, str.a.y, str.b.x, str.b.y));
+      return state.strings.filter((str) => stringHitBySegment(str, x0, y0, x1, y1));
     }
 
     function deleteStringsAlongSwipe(x0, y0, x1, y1) {
@@ -1553,6 +1665,8 @@
           return seg;
         })
       };
+      const circles = state.strings.flatMap((str, i) => (str.shape === 'circle' ? [i] : []));
+      if (circles.length) layout.circles = circles;
       if (existing >= 0) layouts[existing] = layout;
       else layouts.push(layout);
       if (!writeLayouts(layouts)) return setLayoutsMsg('Could not save: browser storage is unavailable or full.', 'error');
@@ -1576,15 +1690,17 @@
       state.strings = [];
       state.particles = [];
       state.draft = null;
-      for (const seg of layout.strings) {
-        if (!Array.isArray(seg) || (seg.length !== 4 && seg.length !== 5) || !seg.every(Number.isFinite)) continue;
-        const created = createString(seg[0] * state.width, seg[1] * state.height, seg[2] * state.width, seg[3] * state.height);
+      const circleIdx = new Set(Array.isArray(layout.circles) ? layout.circles : []);
+      layout.strings.forEach((seg, idx) => {
+        if (!Array.isArray(seg) || (seg.length !== 4 && seg.length !== 5) || !seg.every(Number.isFinite)) return;
+        const created = createString(seg[0] * state.width, seg[1] * state.height, seg[2] * state.width, seg[3] * state.height,
+          circleIdx.has(idx) ? 'circle' : 'line');
         if (created && seg.length === 5) setFixedPitch(created, seg[4]);
         if (created) {
           created.anchorPulseA = 1;
           created.anchorPulseB = 1;
         }
-      }
+      });
       stringCountEl.textContent = String(state.strings.length);
       closeLayoutsPanel();
       showStatus(`Loaded "${layout.name}" — ${state.strings.length} strings.`, 'ok', 2200);
@@ -1680,6 +1796,33 @@
       queueSyncSave();
     });
 
+    // String shape (Lines / Circles) for new strings and chords, remembered
+    // in this browser. Existing strings keep their own shape.
+    const STRING_SHAPE_KEY = 'air-guitar-string-shape-v1';
+    const shapeButtons = [...document.querySelectorAll('.shape-btn')];
+
+    function setStringShape(shape) {
+      state.stringShape = shape === 'circle' ? 'circle' : 'line';
+      for (const b of shapeButtons) {
+        const on = b.dataset.shape === state.stringShape;
+        b.setAttribute('aria-pressed', String(on));
+        b.classList.toggle('bg-sky-500/30', on);
+        b.classList.toggle('text-sky-100', on);
+        b.classList.toggle('bg-slate-800/90', !on);
+        b.classList.toggle('text-slate-300', !on);
+        b.classList.toggle('hover:bg-slate-700/90', !on);
+      }
+      try { localStorage.setItem(STRING_SHAPE_KEY, state.stringShape); } catch (err) {}
+    }
+
+    for (const b of shapeButtons) {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setStringShape(b.dataset.shape);
+      });
+    }
+    try { setStringShape(localStorage.getItem(STRING_SHAPE_KEY) || 'line'); } catch (err) { setStringShape('line'); }
+
     function chordFor(rootPc, typeKey) {
       const type = CHORD_TYPES.find((t) => t.key === typeKey) || CHORD_TYPES[0];
       const base = MIN_MIDI + rootPc; // root in octave 3, all notes stay within C3–C5
@@ -1689,10 +1832,11 @@
     }
 
     // Inverse of lengthToMidi's unsnapped mapping
-    function midiToLength(midi) {
+    function midiToLength(midi, shape = 'line') {
       const maxSpan = Math.max(240, Math.min(state.width * 0.72, 920));
       const u = (MAX_MIDI - Math.max(MIN_MIDI, Math.min(MAX_MIDI, midi))) / (MAX_MIDI - MIN_MIDI);
-      return MIN_STRING_LEN_PX + 1 + u * (maxSpan - MIN_STRING_LEN_PX - 1);
+      const len = MIN_STRING_LEN_PX + 1 + u * (maxSpan - MIN_STRING_LEN_PX - 1);
+      return shape === 'circle' ? len / circleScale() : len;
     }
 
     function setFixedPitch(str, midi) {
@@ -1708,7 +1852,7 @@
       // point, centred on it, so they overlap and one swipe strums them all.
       // Lowest (longest) first, so the shorter strings draw on top of it.
       return [...midis].sort((a, b) => a - b).map((midi) => {
-        const half = midiToLength(midi) / 2;
+        const half = midiToLength(midi, state.stringShape) / 2;
         return { midi, ax: cx - half, bx: cx + half, y: cy };
       });
     }
@@ -1822,8 +1966,12 @@
         ctx.setLineDash([6, 6]);
         for (const row of chordStringRows(state.pointer.x, state.pointer.y, chord.midis)) {
           ctx.beginPath();
-          ctx.moveTo(row.ax, row.y);
-          ctx.lineTo(row.bx, row.y);
+          if (state.stringShape === 'circle') {
+            ctx.arc((row.ax + row.bx) * 0.5, row.y, (row.bx - row.ax) * 0.5, 0, Math.PI * 2);
+          } else {
+            ctx.moveTo(row.ax, row.y);
+            ctx.lineTo(row.bx, row.y);
+          }
           ctx.stroke();
         }
       }
@@ -1910,9 +2058,7 @@
         ctx.setLineDash([]);
         ctx.lineWidth = 5;
         for (const str of stringsCrossedBy(sw.ax, sw.ay, sw.bx, sw.by)) {
-          ctx.beginPath();
-          ctx.moveTo(str.a.x, str.a.y);
-          ctx.lineTo(str.b.x, str.b.y);
+          traceStringPath(str);
           ctx.stroke();
         }
         ctx.restore();
@@ -2004,7 +2150,61 @@
       ctx.restore();
     }
 
+    function drawCircleString(str, nowSec, tag) {
+      const g = circleGeom(str);
+      const segments = Math.max(48, Math.min(160, Math.floor((Math.PI * 2 * g.r) / 8)));
+      const pts = [];
+      for (let i = 0; i < segments; i++) {
+        const sParam = i / segments;
+        const ang = g.t0 + sParam * Math.PI * 2;
+        const rr = g.r + evalCircleDisplacement(str, sParam, nowSec);
+        pts.push({ x: g.cx + Math.cos(ang) * rr, y: g.cy + Math.sin(ang) * rr });
+      }
+      const tracePts = () => {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+      };
+
+      ctx.save();
+      // Brief ring flash when placed (stands in for a line's anchor pulse)
+      str.anchorPulseA = Math.max(0, str.anchorPulseA - 0.035);
+      str.anchorPulseB = Math.max(0, str.anchorPulseB - 0.035);
+      if (str.anchorPulseA > 0.02) {
+        ctx.beginPath();
+        ctx.arc(g.cx, g.cy, g.r, 0, Math.PI * 2);
+        ctx.strokeStyle = `hsla(${str.hue}, 95%, 65%, ${str.anchorPulseA * 0.4})`;
+        ctx.lineWidth = 6 + str.anchorPulseA * 8;
+        ctx.stroke();
+      }
+      tracePts();
+      ctx.strokeStyle = `hsla(${str.hue}, 90%, 62%, ${str.vibrating ? 0.35 : 0.16})`;
+      ctx.lineWidth = str.vibrating ? 8 : 5;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      tracePts();
+      ctx.strokeStyle = `hsla(${str.hue}, 95%, ${str.vibrating ? 76 : 66}%, 0.95)`;
+      ctx.lineWidth = str.vibrating ? 2.6 : 2.0;
+      ctx.stroke();
+
+      // Centre mark & note tag
+      ctx.beginPath();
+      ctx.arc(g.cx, g.cy, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${str.hue}, 95%, 70%, 0.7)`;
+      ctx.fill();
+      ctx.font = '500 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.62)';
+      if (tag) ctx.fillText(tag, g.cx, g.cy - 10);
+      ctx.restore();
+    }
+
     function drawAnchoredString(str, nowSec, tag = str.noteName) {
+      if (str.shape === 'circle') {
+        drawCircleString(str, nowSec, tag);
+        return;
+      }
       const dx = str.b.x - str.a.x;
       const dy = str.b.y - str.a.y;
       const len = Math.max(1, Math.hypot(dx, dy));
@@ -2084,8 +2284,13 @@
 
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(draft.a.x, draft.a.y);
-      ctx.lineTo(draft.b.x, draft.b.y);
+      if (state.stringShape === 'circle') {
+        // The drag spans the circle's diameter
+        ctx.arc((draft.a.x + draft.b.x) * 0.5, (draft.a.y + draft.b.y) * 0.5, Math.max(1, draft.rawLength * 0.5), 0, Math.PI * 2);
+      } else {
+        ctx.moveTo(draft.a.x, draft.a.y);
+        ctx.lineTo(draft.b.x, draft.b.y);
+      }
       ctx.setLineDash([7, 6]);
       ctx.lineDashOffset = -nowSec * 28;
       ctx.strokeStyle = accent;
@@ -2325,7 +2530,8 @@
                 fields: {
                   root: { label: 'key', values: { 0: 'C', 1: 'C♯', 2: 'D', 3: 'E♭', 4: 'E', 5: 'F', 6: 'F♯', 7: 'G', 8: 'A♭', 9: 'A', 10: 'B♭', 11: 'B' } },
                   scale: { label: 'scale' },
-                  strings: { label: 'strings' }
+                  strings: { label: 'strings' },
+                  circles: { label: 'circle strings' }
                 }
               }
             },
@@ -2348,8 +2554,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.10.0-20261201-1';
-    const APP_VERSION='1.10.0';
+    const APP_RELEASE='1.11.0-20261203-1';
+    const APP_VERSION='1.11.0';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
