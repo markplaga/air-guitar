@@ -589,17 +589,34 @@
       return { midi: bestMidi, snapped: true };
     }
 
-    // Circles map diameter to pitch on a compressed scale, so the lowest
-    // note's circle still fits within the shorter side of the screen.
-    function circleScale() {
-      const maxSpan = Math.max(240, Math.min(state.width * 0.72, 920));
-      const maxCircle = Math.max(160, Math.min(maxSpan, Math.min(state.width, state.height) * 0.85));
-      return maxSpan / maxCircle;
+    // Circles use their own pitch scale, packed tight: C3 is the largest
+    // circle that fits the shorter side of the screen and C5 is half that,
+    // so a chord's rings sit close together. Smaller circles play C5.
+    const CIRCLE_MIN_RATIO = 0.5;
+
+    function lineSpanMax() {
+      return Math.max(240, Math.min(state.width * 0.72, 920));
     }
 
-    // Length that sets a string's pitch (a circle's diameter is scaled up)
+    function circleRange() {
+      const max = Math.max(160, Math.min(state.width, state.height) * 0.85);
+      return { min: max * CIRCLE_MIN_RATIO, max };
+    }
+
+    // Length that sets a string's pitch: a circle's diameter is mapped onto
+    // the equivalent line length
     function pitchLength(lengthPx, shape) {
-      return shape === 'circle' ? lengthPx * circleScale() : lengthPx;
+      if (shape !== 'circle') return lengthPx;
+      const c = circleRange();
+      const u = Math.max(0, Math.min(1, (lengthPx - c.min) / (c.max - c.min)));
+      return MIN_STRING_LEN_PX + u * (lineSpanMax() - MIN_STRING_LEN_PX);
+    }
+
+    // Circle diameter that plays the same note as a line of this length
+    function circleDiameterFor(lineLengthPx) {
+      const c = circleRange();
+      const u = Math.max(0, Math.min(1, (lineLengthPx - MIN_STRING_LEN_PX) / (lineSpanMax() - MIN_STRING_LEN_PX)));
+      return c.min + u * (c.max - c.min);
     }
 
     function refreshAllStringPitches() {
@@ -795,8 +812,9 @@
     // ends of its diameter, so pitch (from length) is the same for both shapes.
     function createString(ax, ay, bx, by, shape = state.stringShape) {
       if (state.stringsLocked) return null;
-      const len = pitchLength(Math.hypot(bx - ax, by - ay), shape);
-      if (len < MIN_STRING_LEN_PX) return null;
+      const rawLen = Math.hypot(bx - ax, by - ay);
+      if (rawLen < MIN_STRING_LEN_PX) return null;
+      const len = pitchLength(rawLen, shape);
 
       const mapped = lengthToMidi(len);
       const hue = 185 + ((mapped.midi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI)) * 155; // cyan -> violet/rose
@@ -1073,9 +1091,8 @@
       if (state.stringShape === 'circle') {
         // Circles mode: the same five notes as concentric rings centred on
         // the screen (diameter scaled so each plays its line's note)
-        const scale = circleScale();
         for (const cfg of configs) {
-          const r = (cfg.span / scale) * 0.5;
+          const r = circleDiameterFor(cfg.span) * 0.5;
           created.push(createString(w * 0.5 - r, h * 0.5, w * 0.5 + r, h * 0.5, 'circle'));
         }
       } else {
@@ -1849,7 +1866,7 @@
       const maxSpan = Math.max(240, Math.min(state.width * 0.72, 920));
       const u = (MAX_MIDI - Math.max(MIN_MIDI, Math.min(MAX_MIDI, midi))) / (MAX_MIDI - MIN_MIDI);
       const len = MIN_STRING_LEN_PX + 1 + u * (maxSpan - MIN_STRING_LEN_PX - 1);
-      return shape === 'circle' ? len / circleScale() : len;
+      return shape === 'circle' ? circleDiameterFor(len) : len;
     }
 
     function setFixedPitch(str, midi) {
@@ -2292,7 +2309,7 @@
     }
 
     function drawDraftString(draft, nowSec) {
-      const isValid = draft.length >= MIN_STRING_LEN_PX;
+      const isValid = (draft.rawLength ?? draft.length) >= MIN_STRING_LEN_PX;
       const accent = isValid ? '#22d3ee' : '#f59e0b';
 
       ctx.save();
@@ -2567,8 +2584,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.11.1-20261203-1';
-    const APP_VERSION='1.11.1';
+    const APP_RELEASE='1.11.2-20261203-1';
+    const APP_VERSION='1.11.2';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
