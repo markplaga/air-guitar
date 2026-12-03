@@ -154,7 +154,7 @@
               id="btn-samples"
               type="button"
               class="h-10 px-3.5 rounded-xl text-sm font-medium border flex items-center gap-2 whitespace-nowrap bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border-cyan-400/40"
-              title="Add five sample strings"
+              title="Add five sample strings (rings in Circles mode)"
             >
               Spawn Samples
             </button>
@@ -1069,16 +1069,29 @@
         { cx: w * 0.5, y: topPad + usableH * 0.86, span: Math.min(w * 0.70, 640) }
       ];
 
-      for (const cfg of configs) {
-        createString(cfg.cx - cfg.span * 0.5, cfg.y, cfg.cx + cfg.span * 0.5, cfg.y, 'line');
+      const created = [];
+      if (state.stringShape === 'circle') {
+        // Circles mode: the same five notes as concentric rings centred on
+        // the screen (diameter scaled so each plays its line's note)
+        const scale = circleScale();
+        for (const cfg of configs) {
+          const r = (cfg.span / scale) * 0.5;
+          created.push(createString(w * 0.5 - r, h * 0.5, w * 0.5 + r, h * 0.5, 'circle'));
+        }
+      } else {
+        for (const cfg of configs) {
+          created.push(createString(cfg.cx - cfg.span * 0.5, cfg.y, cfg.cx + cfg.span * 0.5, cfg.y, 'line'));
+        }
       }
 
       // Gently pluck the middle sample string so user hears immediate feedback
-      const midStr = state.strings[Math.floor(state.strings.length / 2)];
+      const midStr = created[Math.floor(created.length / 2)];
       if (midStr) {
         triggerPluck(midStr, 0.5, 650, performance.now());
       }
-      showStatus('Spawned 5 sample strings — cross any string to pluck!', 'ok', 2800);
+      showStatus(state.stringShape === 'circle'
+        ? 'Spawned 5 sample rings — swipe outward from the centre to strum!'
+        : 'Spawned 5 sample strings — cross any string to pluck!', 'ok', 2800);
     }
 
     // --- Pointer (Mouse & Touch) Event Listeners ---
@@ -2554,8 +2567,8 @@
     // to localStorage the moment they are saved, so an update never loses
     // work and other tabs never report unsaved work. Multi-tab coordination below still guards against
     // a tab that cannot confirm it is safe.
-    const APP_RELEASE='1.11.0-20261203-1';
-    const APP_VERSION='1.11.0';
+    const APP_RELEASE='1.11.1-20261203-1';
+    const APP_VERSION='1.11.1';
     (function(){
       var LATER_KEY = 'air-guitar-update-later-v2';
       var BC_NAME = 'air-guitar-update-v2';
